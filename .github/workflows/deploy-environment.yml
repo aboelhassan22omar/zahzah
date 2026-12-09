@@ -119,4 +119,10 @@ jobs:
           done
           code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE/webhook/orbit-run-content" || true)"
           [ "$code" = "404" ] || { echo "::error::internal n8n paths must not be public (got $code)"; exit 1; }
+          # Meta's paths must reach n8n: an nginx error page here means the bot never hears a message.
+          for hook in whatsapp social-comments; do
+            body="$(curl -s --max-time 15 "$SITE/webhook/$hook?hub.mode=subscribe&hub.verify_token=deploy-check&hub.challenge=1" || true)"
+            if grep -qi '<center>nginx' <<< "$body"; then echo "::error::/webhook/$hook stops at nginx instead of reaching n8n"; exit 1; fi
+            echo "/webhook/$hook reaches n8n"
+          done
           echo "Live at $SITE ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
