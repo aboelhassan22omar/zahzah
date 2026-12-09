@@ -186,6 +186,10 @@ jobs:
     name: Stage 3 - Deploy production (approved)
     needs: [changes, cd-release-ready, approve]
     if: ${{ !cancelled() && needs.approve.result == 'success' }}
+    # The server pulls the private images with this run's token.
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/deploy-environment.yml
     with:
       backend_tag: ${{ needs.cd-release-ready.outputs.backend_tag }}
