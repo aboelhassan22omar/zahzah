@@ -830,3 +830,28 @@ test('TikTok: tokens are encrypted, refreshed once when close to expiry, and a d
     Object.assign(config.tiktok, saved.tiktok);
   }
 });
+
+test('production makes the first real project once, and a deleted one stays deleted', async () => {
+  const { ensureFirstProject } = await import('./repo/firstProject.js');
+  const { brainFor } = await import('./claude/brain.js');
+  const saved = config.demoMode;
+  try {
+    await ensureFirstProject();
+    assert.equal((await query(`SELECT 1 FROM projects WHERE slug = 'dar-al-amira'`)).length, 0, 'demo mode adds no real project');
+
+    Object.assign(config, { demoMode: false });
+    await ensureFirstProject();
+    const [amira] = await query(`SELECT * FROM projects WHERE slug = 'dar-al-amira'`);
+    assert.equal(amira.name_ar, 'دار الأميرة للحجاب والنقاب');
+    assert.equal(amira.status, 'active');
+    assert.equal(amira.public_price_summary, null, 'no invented price');
+    assert.match(brainFor(amira.slug), /دار الأميرة/, 'the bot reads its brain file');
+
+    await query(`DELETE FROM projects WHERE slug = 'dar-al-amira'`);
+    await ensureFirstProject();
+    assert.equal((await query(`SELECT 1 FROM projects WHERE slug = 'dar-al-amira'`)).length, 0);
+  } finally {
+    Object.assign(config, { demoMode: saved });
+    await query(`DELETE FROM data_migrations WHERE id = 'first-project-dar-al-amira'`);
+  }
+});

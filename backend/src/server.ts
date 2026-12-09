@@ -5,6 +5,7 @@ import { ensureOwner } from './auth/owner.js';
 import { hasServiceToken, hasValidSession, isSameOriginRequest } from './auth/session.js';
 import { config } from './config/env.js';
 import { migrateWithRetry } from './db/migrate.js';
+import { ensureFirstProject } from './repo/firstProject.js';
 import { closePool, isDatabaseUp } from './db/pool.js';
 import { serveMedia } from './media/staticMedia.js';
 import { renderMissingAssets, whenRendersFinish } from './repo/media.js';
@@ -75,6 +76,7 @@ export function createServicesServer(): Server {
 async function start(): Promise<void> {
   await migrateWithRetry();
   await ensureOwner();
+  await ensureFirstProject();
   // In the background: posts waiting for their picture or video get it.
   renderMissingAssets()
     .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))
