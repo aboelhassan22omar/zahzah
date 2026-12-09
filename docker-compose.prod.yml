@@ -112,7 +112,8 @@ services:
       - zahzah_n8n:/home/node/.n8n
       - ./workflows:/home/node/workflows:ro
     networks: [zahzah-net]
-    mem_limit: 512m
+    # Idle n8n already uses ~420 MB; 512m killed it in a loop (2026-12-09).
+    mem_limit: 1g
 
 networks:
   zahzah-net:

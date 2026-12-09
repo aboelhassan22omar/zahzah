@@ -113,6 +113,19 @@ if [ "$(cat .workflows.sha 2>/dev/null || true)" != "$hash" ]; then
   echo "$hash" > .workflows.sha
 fi
 
+# n8n answers the Meta webhooks: a deploy is only done once it does.
+n8n_ready=false
+for _ in $(seq 1 36); do
+  curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:${N8N_PORT:-4811}/healthz" && { n8n_ready=true; break; }
+  sleep 5
+done
+if [ "$n8n_ready" != true ]; then
+  docker ps -a --filter name=zahzah-workflows --format '{{.Names}} {{.Status}}' || true
+  docker logs --tail 120 zahzah-workflows 2>&1 || true
+  fail "n8n does not answer on 127.0.0.1:${N8N_PORT:-4811}: WhatsApp and comments would not reach the bot"
+fi
+log "n8n is up"
+
 # 5. The public address and its certificate.
 bash deploy/scripts/configure-domain.sh
 
