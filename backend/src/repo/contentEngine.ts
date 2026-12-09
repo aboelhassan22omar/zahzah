@@ -1,0 +1,303 @@
+import { generateSocialPostCopy, regenerateSocialPostCopy } from '../claude/claudeService.js';
+import { query, withTransaction } from '../db/pool.js';
+import { HttpError } from '../routes/http.js';
+import { normalizeHashtags } from '../routes/validate.js';
+import type { CopyGenerationResponse, UpcomingSeason, VideoScriptScene } from '../types/index.js';
+import { countReadyDays, mapProject } from './bootstrap.js';
+import type { Platform, Project } from './domain.js';
+import { queueRender } from './media.js';
+import { findProject, insertNotification } from './mutations.js';
+import { daysBetween, upcomingSeasons } from './seasons.js';
+import { countAr } from './arabic.js';
+import { addDays, cairoDay, cairoHour } from './time.js';
+
+/** Content is prepared a week ahead; beyond two weeks it would only go stale and cost money. */
+const MAX_DAYS_AHEAD = 14;
+/** Later than this there is no point in filling today. */
+const LAST_HOUR_FOR_TODAY = 18;
+const MAX_VARIANT_ATTEMPTS = 5;
+/** Posts this close to an event already lead up to it. */
+const SEASON_LEAD_IN_DAYS = 2;
+
+interface Slot {
+  platform: Platform;
+  mediaType: 'image' | 'short_video';
+  time: string; // Africa/Cairo
+}
+
+// Workflow 01 publishes at 10:00, 15:00 and 20:00 Cairo.
+const IMAGE_SLOTS: Slot[] = [
+  { platform: 'facebook', mediaType: 'image', time: '10:00' },
+  { platform: 'instagram', mediaType: 'image', time: '15:00' },
+  { platform: 'facebook', mediaType: 'image', time: '20:00' },
+  { platform: 'instagram', mediaType: 'image', time: '10:00' },
+  { platform: 'facebook', mediaType: 'image', time: '15:00' },
+];
+const VIDEO_SLOTS: Slot[] = [
+  { platform: 'tiktok', mediaType: 'short_video', time: '20:00' },
+  { platform: 'instagram', mediaType: 'short_video', time: '20:00' },
+  { platform: 'tiktok', mediaType: 'short_video', time: '15:00' },
+];
+
+const ANGLES = [
+  'A concrete problem the customer has today and how it disappears',
+  'A short how-it-works walkthrough',
+  'An honest comparison with the old way of doing it',
+  'A real-life peak-hour moment in an Egyptian venue',
+  'An answer to a common question before buying',
+  'A practical tip the audience can use immediately',
+  'What it costs and what is included, using the public price text only',
+];
+
+function projectContext(project: Project) {
+  return {
+    projectId: project.id,
+    projectSlug: project.slug,
+    projectName: project.name,
+    projectNameAr: project.nameAr,
+    industry: project.industry,
+    brandColor: project.brandColor,
+    publicPriceSummary: project.publicPriceSummary,
+    brandVoiceRules: project.brandVoiceRules,
+    autoLearnedBestHook: project.autoLearnedBestHook,
+  };
+}
+
+/**
+ * The event a post for this day should speak to. The queue runs a week ahead, so season content is
+ * written about a week before it is published. A holiday colours the whole day; a long season
+ * (Ramadan, Sahel) or the weekly rush only its last post, so the feed does not repeat itself.
+ */
+export function seasonFor(day: string, isLastSlot: boolean): UpcomingSeason | undefined {
+  const near = upcomingSeasons(day).filter((s) => s.start <= (s.weekly ? day : addDays(day, SEASON_LEAD_IN_DAYS)));
+  const length = (s: (typeof near)[number]) => daysBetween(s.start, s.end);
+  const holiday = near.find((s) => !s.weekly && length(s) < 7);
+  const season = holiday ?? (isLastSlot ? (near.find((s) => !s.weekly) ?? near[0]) : undefined);
+  if (!season) return undefined;
+  const article = season.weekly || season.id.startsWith('sahel') ? 'the ' : '';
+  return { nameEn: article + season.title, nameAr: season.titleAr, startsOn: season.start, idea: season.theme };
+}
+
+/** "0-3s: what is seen", the format the storyboard preview uses. */
+function storyboard(scenes: VideoScriptScene[]): string[] {
+  let start = 0;
+  return scenes.map((scene) => {
+    const end = start + scene.durationSeconds;
+    const line = `${start}-${end}s: ${scene.visualDescription}`;
+    start = end;
+    return line;
+  });
+}
+
+function copyColumns(copy: CopyGenerationResponse, isVideo: boolean) {
+  return {
+    title: copy.title,
+    // Published text is Arabic only; the English draft stays out of the post.
+    caption: copy.captionAr,
+    hashtags: normalizeHashtags(copy.hashtags),
+    ctaText: copy.ctaText,
+    visualHeadline: copy.headlineAr || copy.title,
+    visualStyle: isVideo ? 'فيديو طولي' : 'صورة البوست',
+    videoDurationSec: isVideo ? Math.round(copy.videoScriptScenes.reduce((sum, s) => sum + s.durationSeconds, 0)) : null,
+    videoScenes: isVideo ? storyboard(copy.videoScriptScenes) : null,
+  };
+}
+
+/** Newest first. */
+async function recentTitles(projectId: string): Promise<string[]> {
+  const rows = await query(
+    'SELECT title FROM content_posts WHERE project_id = $1 ORDER BY scheduled_for DESC NULLS LAST LIMIT 30',
+    [projectId]
+  );
+  return rows.map((r) => r.title);
+}
+
+async function writeFreshCopy(
+  project: Project,
+  slot: Slot,
+  used: string[],
+  angle: string,
+  upcomingSeason: UpcomingSeason | undefined
+): Promise<CopyGenerationResponse> {
+  const request = { ...projectContext(project), platform: slot.platform, mediaType: slot.mediaType, upcomingSeason };
+  let copy = await generateSocialPostCopy({
+    ...request,
+    topic: used.length > 0 ? `${angle}. Use a different idea from these recent posts: ${used.slice(0, 12).join(' | ')}` : angle,
+  });
+  // Offline templates are few: ask for alternatives instead of repeating one.
+  for (let attempt = 0; attempt < MAX_VARIANT_ATTEMPTS && used.includes(copy.title); attempt += 1) {
+    copy = await regenerateSocialPostCopy({ ...request, originalTitle: copy.title, originalCaption: copy.captionAr });
+  }
+  return copy;
+}
+
+/** First Cairo day, from today on, that has no posts yet. */
+async function firstEmptyDay(projectId: string): Promise<string> {
+  const rows = await query(
+    `SELECT DISTINCT to_char(scheduled_for AT TIME ZONE 'Africa/Cairo', 'YYYY-MM-DD') AS day
+     FROM content_posts WHERE project_id = $1 AND status <> 'failed' AND scheduled_for > NOW() - INTERVAL '2 days'`,
+    [projectId]
+  );
+  const filled = new Set(rows.map((r) => r.day));
+  const today = cairoDay();
+  for (let offset = cairoHour() < LAST_HOUR_FOR_TODAY ? 0 : 1; offset < MAX_DAYS_AHEAD; offset += 1) {
+    const day = addDays(today, offset);
+    if (!filled.has(day)) return day;
+  }
+  throw new HttpError(409, `The queue is already full for the next ${MAX_DAYS_AHEAD} days.`, {
+    ar: `كل الأيام جاهزة لحد ${MAX_DAYS_AHEAD} يوم قدام.`,
+  });
+}
+
+const dailyTotal = (p: Project) => p.dailyPostsTarget + p.dailyVideosTarget;
+
+async function projectWithEmptiestBuffer(): Promise<Project> {
+  const [rows, ready] = await Promise.all([
+    query("SELECT * FROM projects WHERE status = 'active' ORDER BY created_at, id"),
+    countReadyDays(),
+  ]);
+  const candidates = rows.map(mapProject).filter((p) => dailyTotal(p) > 0);
+  if (candidates.length === 0) throw new HttpError(409, 'No active project has a daily posts or videos target.', { ar: 'مفيش مشروع شغال ليه عدد بوستات أو فيديوهات في اليوم.' });
+  return candidates.reduce((best, p) => ((ready[p.id] ?? 0) < (ready[best.id] ?? 0) ? p : best));
+}
+
+const generating = new Set<string>();
+
+/** Fills the next empty day of the queue; every new post waits for the owner's review. */
+export async function generateNextDay(idOrSlug: string): Promise<string[]> {
+  const project = idOrSlug === 'all' ? await projectWithEmptiestBuffer() : await findProject(idOrSlug);
+  if (dailyTotal(project) === 0) {
+    throw new HttpError(409, 'The daily posts and videos targets of this project are both 0.', { ar: 'عدد البوستات والفيديوهات في اليوم للمشروع ده صفر.' });
+  }
+  // Two clicks (or a click and the n8n schedule) must not fill the same day twice.
+  if (generating.has(project.id)) {
+    throw new HttpError(409, `A new day is already being generated for ${project.name}.`, {
+      ar: `في يوم جديد بيتجهز دلوقتي لـ ${project.nameAr || project.name}.`,
+    });
+  }
+  generating.add(project.id);
+  try {
+    return await fillDay(project, await firstEmptyDay(project.id));
+  } finally {
+    generating.delete(project.id);
+  }
+}
+
+async function fillDay(project: Project, day: string): Promise<string[]> {
+  const slots = [
+    ...IMAGE_SLOTS.slice(0, project.dailyPostsTarget),
+    ...VIDEO_SLOTS.slice(0, project.dailyVideosTarget),
+  ];
+  const used = await recentTitles(project.id);
+  const dayNumber = Math.floor(Date.parse(day) / 86_400_000);
+  const copies: CopyGenerationResponse[] = [];
+  for (const [i, slot] of slots.entries()) {
+    const angle = ANGLES[(dayNumber * slots.length + i) % ANGLES.length];
+    const copy = await writeFreshCopy(project, slot, used, angle, seasonFor(day, i === slots.length - 1));
+    used.unshift(copy.title);
+    copies.push(copy);
+  }
+
+  const ids = await withTransaction(async (tx) => {
+    const created: string[] = [];
+    for (const [i, slot] of slots.entries()) {
+      const isVideo = slot.mediaType === 'short_video';
+      const c = copyColumns(copies[i], isVideo);
+      const { rows } = await tx.query(
+        `INSERT INTO content_posts (
+           project_id, platform, media_type, title, caption, hashtags, cta_text, generator_stack,
+           status, approval_status, scheduled_for, visual_headline, visual_style, video_duration_sec, video_scenes
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'scheduled', 'pending_review',
+                   ($9::date + $10::time) AT TIME ZONE 'Africa/Cairo', $11, $12, $13, $14)
+         RETURNING id`,
+        [
+          project.id, slot.platform, slot.mediaType, c.title, c.caption, c.hashtags, c.ctaText,
+          isVideo ? 'Claude + FFmpeg' : 'Claude + Gemini',
+          day, slot.time, c.visualHeadline, c.visualStyle, c.videoDurationSec, c.videoScenes,
+        ]
+      );
+      created.push(rows[0].id);
+    }
+    await insertNotification(tx, {
+      projectId: project.id,
+      type: 'buffer_ready',
+      title: `New day ready for review (${day}): ${project.name}`,
+      titleAr: `يوم جديد جاهز تراجعه (${day}): ${project.nameAr || project.name}`,
+      message: `Added ${project.dailyPostsTarget} image posts and ${project.dailyVideosTarget} short videos for ${day}. They publish only after you approve them.`,
+      messageAr: `جهزنا ${countAr(project.dailyPostsTarget, 'بوست واحد', 'بوستين', 'بوستات', 'بوست')} و${countAr(project.dailyVideosTarget, 'فيديو واحد', 'فيديوهين', 'فيديوهات', 'فيديو')} ليوم ${day}. مش هينزلوا غير لما توافق.`,
+      targetTab: 'content-monitor',
+    });
+    return created;
+  });
+  ids.forEach((id, i) => queueRender(id, copies[i]));
+  return ids;
+}
+
+/** Replaces copy and visual of a queued post. It always goes back to pending review. */
+export async function regeneratePost(postId: string, feedback: string | undefined): Promise<void> {
+  // While 'regenerating' the post cannot be published, approved or edited.
+  const post = await withTransaction(async (tx) => {
+    const { rows } = await tx.query('SELECT * FROM content_posts WHERE id = $1 FOR UPDATE', [postId]);
+    if (!rows[0]) throw new HttpError(404, 'Post not found.', { ar: 'البوست ده مبقاش موجود.' });
+    if (rows[0].status === 'published') throw new HttpError(409, 'This post is already published.', { ar: 'البوست ده نزل خلاص.' });
+    if (rows[0].approval_status === 'regenerating') throw new HttpError(409, 'This post is already being regenerated.', { ar: 'البوست ده بيتعمل من جديد دلوقتي.' });
+    await tx.query(`UPDATE content_posts SET approval_status = 'regenerating' WHERE id = $1`, [postId]);
+    return rows[0];
+  });
+
+  try {
+    const project = await findProject(post.project_id);
+    const isVideo = post.media_type === 'short_video';
+    const request = {
+      ...projectContext(project),
+      platform: post.platform as Platform,
+      mediaType: isVideo ? ('short_video' as const) : ('image' as const),
+      originalTitle: post.title as string,
+      originalCaption: post.caption as string,
+      upcomingSeason: post.scheduled_for ? seasonFor(cairoDay(post.scheduled_for), isVideo) : undefined,
+      feedback,
+    };
+    const used = await recentTitles(project.id);
+    let copy = await regenerateSocialPostCopy(request);
+    for (let attempt = 0; attempt < MAX_VARIANT_ATTEMPTS && used.includes(copy.title); attempt += 1) {
+      copy = await regenerateSocialPostCopy({ ...request, originalTitle: copy.title });
+    }
+    const c = copyColumns(copy, isVideo);
+    const kind = isVideo ? { en: 'short video', ar: 'الفيديو' } : { en: 'image post', ar: 'البوست' };
+
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `UPDATE content_posts
+         SET title = $2, caption = $3, hashtags = $4, cta_text = $5, visual_headline = $6, visual_style = $7,
+             video_duration_sec = $8, video_scenes = $9, revision_note = $10, asset_url = NULL,
+             status = 'scheduled', approval_status = 'pending_review', copy_version = copy_version + 1
+         WHERE id = $1`,
+        [
+          postId, c.title, c.caption, c.hashtags, c.ctaText, c.visualHeadline, c.visualStyle,
+          c.videoDurationSec, c.videoScenes, feedback || 'Fresh AI hook & caption generated',
+        ]
+      );
+      await insertNotification(tx, {
+        projectId: project.id,
+        type: 'content_regenerated',
+        title: `AI Regenerated: ${c.title.slice(0, 60)}`,
+        titleAr: `${kind.ar} اتعمل من جديد: ${project.nameAr || project.name}`,
+        message: feedback
+          ? `Updated the ${kind.en} based on your note ("${feedback}"). Ready for review.`
+          : `New text, hashtags and visual angle for the ${kind.en} on ${post.platform}. Ready for review.`,
+        messageAr: feedback
+          ? `غيّرنا ${kind.ar} زي ما قلت ("${feedback}"). جاهز تشوفه.`
+          : `${kind.ar} ليه كلام وهاشتاجات وشكل جديد. جاهز تشوفه.`,
+        targetTab: 'content-monitor',
+      });
+    });
+    queueRender(postId, copy);
+  } catch (err) {
+    // The old copy is untouched, but the owner asked for a change: it needs a new look before publishing.
+    await query(
+      `UPDATE content_posts SET approval_status = 'pending_review' WHERE id = $1 AND approval_status = 'regenerating'`,
+      [postId]
+    ).catch(() => undefined);
+    throw err;
+  }
+}

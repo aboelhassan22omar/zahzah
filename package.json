@@ -1,0 +1,23 @@
+{
+  "name": "autonomous-growth-command-center",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Autonomous Multi-Project Growth Engine & Private Marketing Command Center",
+  "scripts": {
+    "install:all": "npm --prefix frontend install && npm --prefix backend install",
+    "dev": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "build": "npm --prefix frontend run build && npm --prefix backend run build",
+    "typecheck": "npm --prefix frontend run typecheck && npm --prefix backend run typecheck",
+    "test:backend": "npm --prefix backend run smoke-test",
+    "test": "npm --prefix frontend test && npm run test:backend && npm run test:workflows",
+    "test:api": "npm --prefix backend run test:api",
+    "test:workflows": "node workflows/setup/live-paths.test.mjs",
+    "golive:check": "npm --prefix backend run golive -- check",
+    "golive:reset": "npm --prefix backend run golive -- reset",
+    "workflows:import": "docker exec growth-command-workflows sh /home/node/workflows/setup/import.sh && docker restart growth-command-workflows",
+    "docker:build": "docker compose up -d --build",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
+  }
+}

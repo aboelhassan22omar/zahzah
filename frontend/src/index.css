@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+/*
+ * زهزه "Black / Red / Silver" (owner, 2026-12-08): 60% black, 30% red, 10% silver. Apple-dark materials.
+ * Red always means "this needs you" (the Now card, the button to press, the active place).
+ * Silver is for figures and quiet emphasis. Dark only: the owner asked for black.
+ */
+@theme {
+  /* Apple devices get SF Arabic; everything else gets Noto Sans Arabic, its closest open match. */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Arabic', 'SF Pro Text', 'Noto Sans Arabic', 'Segoe UI', system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Arabic', 'SF Pro Display', 'Noto Sans Arabic', 'Segoe UI', system-ui, sans-serif;
+
+  /* 60: black */
+  --color-canvas: #000000;
+  --color-surface: #161618;
+  --color-raised: #222225;
+  --color-hover: #2a2a2e;
+  --color-line: #262629;
+  --color-line-strong: #4a4a4f;
+
+  --color-ink: #f5f5f7;
+  --color-ink-2: #c7c7cc;
+  --color-ink-3: #98989f;
+
+  /* 30: red. Fill of the primary button, the Now card, the active place. Text on it is white. */
+  --color-accent: #e0141e;
+  --color-accent-hover: #f0222c;
+  --color-on-accent: #ffffff;
+  /* red as text or focus on black */
+  --color-accent-ink: #ff5a60;
+  --color-accent-soft: #3a0d10;
+
+  /* 10: silver */
+  --color-silver: #d1d1d6;
+
+  --color-good: #30d158;
+  --color-good-soft: #0f2a18;
+  --color-warn: #ff9f0a;
+  --color-warn-soft: #33230a;
+  --color-bad: #ff453a;
+  --color-bad-soft: #3a1210;
+
+  --color-series-1: #e0141e;
+  --color-series-2: #d1d1d6;
+  --color-series-3: #8e8e93;
+  --color-series-4: #ff9f0a;
+  --color-ghost: #5a5a60;
+
+  --radius-control: 12px;
+  --radius-panel: 18px;
+  --shadow-card: none;
+  --shadow-float: 0 24px 60px -12px rgb(0 0 0 / 0.85), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-accent: 0 12px 28px -16px rgb(224 20 30 / 0.6);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    /* Everything is sized in rem: this one value makes the whole app bigger or smaller. */
+    font-size: 17px;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.6;
+  }
+  h1, h2, h3 { text-wrap: balance; }
+  button:not(:disabled), [role='button'], select, summary { cursor: pointer; }
+  :focus-visible {
+    outline: 2px solid var(--color-accent-ink);
+    outline-offset: 2px;
+  }
+  ::selection { background: #e0141e; color: #ffffff; }
+  /* Arabic letters join: never track them. Weight carries the headline. */
+  h1, h2, .font-display { font-family: var(--font-display); letter-spacing: 0; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+  input, textarea { caret-color: var(--color-accent-ink); }
+  table { font-variant-numeric: tabular-nums; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.7); backdrop-filter: blur(6px); }
+}
+
+@layer components {
+  .panel {
+    background: var(--color-surface);
+    border-radius: var(--radius-panel);
+  }
+  .control {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--color-raised);
+    color: var(--color-ink);
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-control);
+    transition: border-color 150ms, box-shadow 150ms;
+  }
+  textarea.control { min-height: 6rem; }
+  .control::placeholder { color: var(--color-ink-3); }
+  .control:hover:not(:disabled) { border-color: var(--color-ink-3); }
+  .control:focus-visible { outline: none; border-color: var(--color-accent-ink); box-shadow: 0 0 0 3px rgb(224 20 30 / 0.35); }
+  .control[aria-invalid='true'] { border-color: var(--color-bad); }
+  select.control {
+    appearance: none;
+    padding-inline-end: 2.1rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23718078' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.65rem center;
+  }
+  [dir='rtl'] select.control { background-position: left 0.65rem center; }
+  select.control option { background: var(--color-raised); color: var(--color-ink); }
+
+  @media (width < 48rem) { .control { font-size: 1rem; } }
+
+  .data-table { width: 100%; border-collapse: collapse; }
+  .data-table th {
+    padding: 0.625rem 1rem;
+    text-align: start;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-ink-3);
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  .data-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-line); vertical-align: top; }
+  .data-table tbody tr:last-child td { border-bottom: 0; }
+  /* Digits read left to right in both languages, so units line up on the right. */
+  .data-table .num { text-align: right; }
+  /* Line the outer columns up with the Panel header. */
+  .data-table :is(th, td):first-child { padding-inline-start: 1.25rem; }
+  .data-table :is(th, td):last-child { padding-inline-end: 1.25rem; }
+  .data-table tbody tr[data-clickable='true'] { cursor: pointer; }
+  .data-table tbody tr[data-clickable='true']:hover { background: var(--color-raised); }
+
+  .skeleton { background: var(--color-raised); border-radius: 10px; animation: skeleton 1.4s ease-in-out infinite; }
+}
+
+@utility tnum { font-variant-numeric: tabular-nums; }
+
+/* Directional icons (chevrons, arrows) flip in Arabic */
+[dir='rtl'] .flip-rtl { transform: scaleX(-1); }
+
+@keyframes skeleton { 50% { opacity: 0.5; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes typing-dot { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
+.pop-in { animation: pop-in 180ms var(--ease-out-quint); }
+.typing-dot { animation: typing-dot 1.2s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

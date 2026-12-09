@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.vite/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# Generated media, database backups & local automation state
+backend/output/
+backups/
+.n8n/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+
+# Local tool state and database dumps
+.claude/settings.local.json
+*.dump
+*.sql.gz
+zahzah-*.sql

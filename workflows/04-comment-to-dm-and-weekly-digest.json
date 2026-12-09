@@ -1,0 +1,1310 @@
+{
+  "id": "orbitDigest00004",
+  "name": "ORBIT 04 - Comment Replies And Weekly Digest",
+  "active": false,
+  "nodes": [
+    {
+      "id": "orbitDigest00004-01",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -340
+      ],
+      "parameters": {
+        "content": "## 04 - Weekly digest and comment replies\n**Digest:** Fridays 21:00 Cairo, or from the dashboard. The backend builds and stores the report; here it is sent to the project's digest phone as text and as a voice note.\n\n**Comments:** `/webhook/social-comments`. A price question gets the full EGP price in public (Egyptian law 181/2018) and a private message. Our own comments are ignored.\n\nDEMO_MODE: reports are really built and stored, replies are only prepared. Nothing is sent and `sent_at` stays empty.",
+        "width": 700,
+        "height": 280,
+        "color": 4
+      }
+    },
+    {
+      "id": "orbitDigest00004-02",
+      "name": "Every Friday 21:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 21 * * 5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-03",
+      "name": "Manual Run (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "orbit-run-digest",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "orbit-post-orbit-run-digest"
+    },
+    {
+      "id": "orbitDigest00004-04",
+      "name": "Has Service Token?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-3",
+              "leftValue": "={{ Boolean($env.SERVICE_TOKEN) && $json.headers['x-service-token'] === $env.SERVICE_TOKEN }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-05",
+      "name": "Accept Run (202)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, accepted: true, workflow: 'wf-04' }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-06",
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        380
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Unauthorized', message: 'A valid X-Service-Token header is required.' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-07",
+      "name": "Start Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Stamps the real start time. Everything after this reads it from here.\nconst fromSchedule = $input.first().json.timestamp !== undefined;\nreturn [{ json: { trigger_type: fromSchedule ? 'schedule_cron' : 'manual', started_at: new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "orbitDigest00004-08",
+      "name": "Read Pause Switch",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COALESCE((SELECT is_active FROM workflow_settings WHERE id = 'wf-04'), TRUE) AS is_active;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-09",
+      "name": "Is It Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-8",
+              "leftValue": "={{ $json.is_active }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-10",
+      "name": "Fetch Active Projects",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1340,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, slug, name, weekly_digest_phone FROM projects WHERE status = 'active' ORDER BY created_at;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "orbitDigest00004-11",
+      "name": "Next Project",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1560,
+        -100
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-12",
+      "name": "Build Weekly Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SERVICES_BASE_URL || 'http://backend:4000') + '/api/projects/' + encodeURIComponent($json.slug) + '/weekly-report' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Service-Token",
+              "value": "={{ $env.SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "orbitDigest00004-13",
+      "name": "Read Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// The backend stored the report and answered with the whole dashboard state. Keep the newest report of this project.\nconst project = $('Fetch Active Projects').all()[$runIndex].json;\nconst answer = $input.first().json;\nconst reports = (answer.weeklyReports || []).filter((r) => [project.id, project.slug].includes(r.projectId));\nconst report = reports.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];\nconst phone = String(project.weekly_digest_phone || $env.OWNER_PHONE || '').replace(/\\D/g, '');\nconst base = { project_id: project.id, slug: project.slug, project_name: project.name, phone, report_id: report?.id ?? null };\nif (!report) return [{ json: { ...base, can_send: false, error: String(answer.error?.message || answer.message || answer.error || 'the backend returned no report').slice(0, 300) } }];\nreturn [{ json: {\n  ...base, error: phone ? null : 'no digest phone is set',\n  can_send: $env.DEMO_MODE === 'false' && phone !== '',\n  text: report.summaryAr || report.summaryEn || '',\n  voice_script: report.voiceScriptAr || report.summaryAr || '',\n} }];"
+      }
+    },
+    {
+      "id": "orbitDigest00004-14",
+      "name": "Send It For Real?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-13",
+              "leftValue": "={{ $json.can_send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-15",
+      "name": "Send Digest Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2440,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\nconst sendWhatsApp = async (from, to, message) => must('Sending the WhatsApp message', await http({\n  method: 'POST', url: `${GRAPH}/${from}/messages`, headers: metaAuth($env.WHATSAPP_ACCESS_TOKEN),\n  body: { messaging_product: 'whatsapp', recipient_type: 'individual', to: String(to).replace(/\\D/g, ''), ...message },\n}));\nconst asText = (body) => ({ type: 'text', text: { preview_url: false, body: String(body).slice(0, 4096) } });\n// Free text only reaches a phone that wrote to this number in the last 24 hours.\n// With WHATSAPP_ALERT_TEMPLATE (an approved template with one body variable) owner messages always arrive.\nconst asAlert = (body) => ($env.WHATSAPP_ALERT_TEMPLATE\n  ? { type: 'template', template: { name: $env.WHATSAPP_ALERT_TEMPLATE, language: { code: $env.WHATSAPP_ALERT_TEMPLATE_LANG || 'ar' },\n      components: [{ type: 'body', parameters: [{ type: 'text', text: String(body).replace(/\\s+/g, ' ').slice(0, 1000) }] }] } }\n  : asText(body));\nconst r = $input.first().json;\ntry {\n  await sendWhatsApp($env.WHATSAPP_PHONE_NUMBER_ID || '', r.phone, asAlert(r.text));\n  return [{ json: { ...r, text_sent: true } }];\n} catch (error) {\n  return [{ json: { ...r, text_sent: false, error: error.message.slice(0, 300) } }];\n}"
+      }
+    },
+    {
+      "id": "orbitDigest00004-16",
+      "name": "Was Text Sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2660,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-15",
+              "leftValue": "={{ $json.text_sent }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-17",
+      "name": "Mark Report Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2880,
+        -200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE weekly_reports SET sent_at = NOW(), sent_to_phone = '+' || $2::text WHERE id = $1::uuid RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.report_id, $json.phone ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "orbitDigest00004-18",
+      "name": "Create Voice Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3100,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SERVICES_BASE_URL || 'http://backend:4000') + '/api/media/tts' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Service-Token",
+              "value": "={{ $env.SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $('Read Report').last().json.voice_script, projectSlug: $('Read Report').last().json.slug }) }}",
+        "options": {
+          "timeout": 240000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "orbitDigest00004-19",
+      "name": "Got A Voice Note?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3210,
+        -60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-18",
+              "leftValue": "={{ Boolean($json.publicUrl) && /ogg/.test($json.mimeType || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-20",
+      "name": "Download Voice Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3320,
+        -200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ /^https?:/.test($json.publicUrl) ? $json.publicUrl : ($env.SERVICES_BASE_URL || 'http://backend:4000') + $json.publicUrl }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "orbitDigest00004-21",
+      "name": "Upload Voice Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3540,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/' + ($env.META_GRAPH_VERSION || 'v26.0') + '/' + $env.WHATSAPP_PHONE_NUMBER_ID + '/media' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.WHATSAPP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formData",
+              "name": "messaging_product",
+              "value": "whatsapp"
+            },
+            {
+              "parameterType": "formData",
+              "name": "type",
+              "value": "={{ $binary.data.mimeType }}"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "orbitDigest00004-22",
+      "name": "Send Voice Note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3760,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\nconst sendWhatsApp = async (from, to, message) => must('Sending the WhatsApp message', await http({\n  method: 'POST', url: `${GRAPH}/${from}/messages`, headers: metaAuth($env.WHATSAPP_ACCESS_TOKEN),\n  body: { messaging_product: 'whatsapp', recipient_type: 'individual', to: String(to).replace(/\\D/g, ''), ...message },\n}));\nconst asText = (body) => ({ type: 'text', text: { preview_url: false, body: String(body).slice(0, 4096) } });\n// Free text only reaches a phone that wrote to this number in the last 24 hours.\n// With WHATSAPP_ALERT_TEMPLATE (an approved template with one body variable) owner messages always arrive.\nconst asAlert = (body) => ($env.WHATSAPP_ALERT_TEMPLATE\n  ? { type: 'template', template: { name: $env.WHATSAPP_ALERT_TEMPLATE, language: { code: $env.WHATSAPP_ALERT_TEMPLATE_LANG || 'ar' },\n      components: [{ type: 'body', parameters: [{ type: 'text', text: String(body).replace(/\\s+/g, ' ').slice(0, 1000) }] }] } }\n  : asText(body));\n// \"voice: true\" shows it as a real voice note (the file is always Ogg/Opus here).\nconst r = $('Read Report').last().json;\ntry {\n  await sendWhatsApp($env.WHATSAPP_PHONE_NUMBER_ID || '', r.phone, { type: 'audio', audio: { id: $input.first().json.id, voice: true } });\n  return [{ json: { voice_sent: true } }];\n} catch (error) {\n  return [{ json: { voice_sent: false, error: error.message.slice(0, 300) } }];\n}"
+      }
+    },
+    {
+      "id": "orbitDigest00004-23",
+      "name": "Project Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3980,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One result line per project for the run summary.\nconst r = $('Read Report').last().json;\nconst input = $input.first().json;\n// input.notes explains why the backend made no audio.\nconst failure = input.error ? String(input.error.message || input.error) : r.can_send && !input.voice_sent ? input.notes || 'not sent' : null;\nconst textSent = r.can_send && $('Send Digest Text').last().json.text_sent === true;\nreturn [{ json: { project_name: r.project_name, report: Boolean(r.report_id), text_sent: textSent, voice_sent: input.voice_sent === true,\n  error: r.error || (failure ? `${textSent ? 'voice note: ' : ''}${failure}`.slice(0, 300) : null) } }];"
+      }
+    },
+    {
+      "id": "orbitDigest00004-24",
+      "name": "Summarize Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        -260
+      ],
+      "parameters": {
+        "jsCode": "const start = $('Start Run').first().json;\nconst demo = $env.DEMO_MODE !== 'false';\nconst plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;\nconst base = { ...start, project_id: null, error_message: null };\nif ($('Read Pause Switch').first().json.is_active === false) {\n  return [{ json: { ...base, status: 'warning', items_processed: 0, summary: 'Skipped: this automation is paused in the dashboard.' } }];\n}\nconst rows = $('Next Project').all(0).map((i) => i.json).filter((r) => r.report !== undefined);\nconst built = rows.filter((r) => r.report).length, sent = rows.filter((r) => r.text_sent).length, voice = rows.filter((r) => r.voice_sent).length;\nconst errors = rows.filter((r) => r.error).map((r) => `${r.project_name}: ${r.error}`);\nconst summary = !built ? 'Could not build the weekly report.' : `Built the weekly report for ${plural(built, 'project')}`\n  + (demo ? ' (demo, nothing was sent on WhatsApp).' : ` and sent ${plural(sent, 'WhatsApp digest')} with ${plural(voice, 'voice note')}.`);\nreturn [{ json: { ...base, status: errors.length ? ((demo ? built : sent) ? 'warning' : 'failed') : demo ? 'demo' : 'success', items_processed: built,\n  error_message: errors.length ? errors.join(' | ').slice(0, 1500) : null, summary } }];"
+      }
+    },
+    {
+      "id": "orbitDigest00004-25",
+      "name": "Comments Verify (GET)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        700
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "social-comments",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "orbit-get-social-comments"
+    },
+    {
+      "id": "orbitDigest00004-26",
+      "name": "Comments: Check Verify Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        700
+      ],
+      "parameters": {
+        "jsCode": "// Meta's handshake: echo hub.challenge only when the verify token matches.\nconst q = $input.first().json.query || {};\nconst expected = $env.WHATSAPP_VERIFY_TOKEN || '';\nconst valid = expected !== '' && q['hub.mode'] === 'subscribe' && q['hub.verify_token'] === expected;\nreturn [{ json: { valid, challenge: valid ? String(q['hub.challenge'] || '') : '' } }];"
+      }
+    },
+    {
+      "id": "orbitDigest00004-27",
+      "name": "Comments: Is Token Right?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        700
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-26",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-28",
+      "name": "Comments: Return Challenge (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        620
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.challenge }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-29",
+      "name": "Comments: Refuse (403)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        780
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-30",
+      "name": "New Comment (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1000
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "social-comments",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "orbit-post-social-comments"
+    },
+    {
+      "id": "orbitDigest00004-31",
+      "name": "Read Comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        1000
+      ],
+      "parameters": {
+        "jsCode": "// One item per NEW customer comment. Our own comments, edits, likes and wrong signatures are dropped here,\n// so the automation can never answer itself.\n// Meta signs every delivery (X-Hub-Signature-256). Checked whenever META_APP_SECRET is set.\n// The Code node has no crypto module, so this is plain SHA-256 / HMAC.\nconst sha256 = (bytes) => {\n  const K = [], H = [];\n  const frac = (x) => ((x - Math.floor(x)) * 4294967296) | 0;\n  for (let n = 2; K.length < 64; n++) {\n    let prime = true;\n    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }\n    if (prime) { if (H.length < 8) H.push(frac(Math.sqrt(n))); K.push(frac(Math.cbrt(n))); }\n  }\n  const length = bytes.length;\n  const data = new Uint8Array(((length + 8) >> 6) * 64 + 64);\n  data.set(bytes); data[length] = 0x80;\n  const view = new DataView(data.buffer);\n  view.setUint32(data.length - 8, Math.floor(length / 536870912));\n  view.setUint32(data.length - 4, (length << 3) >>> 0);\n  const rotr = (x, n) => (x >>> n) | (x << (32 - n));\n  for (let block = 0; block < data.length; block += 64) {\n    const w = new Int32Array(64);\n    for (let i = 0; i < 64; i++) {\n      if (i < 16) { w[i] = view.getInt32(block + i * 4); continue; }\n      const a = w[i - 15], b = w[i - 2];\n      w[i] = w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10));\n    }\n    const s = H.slice();\n    for (let i = 0; i < 64; i++) {\n      const t1 = (s[7] + (rotr(s[4], 6) ^ rotr(s[4], 11) ^ rotr(s[4], 25)) + ((s[4] & s[5]) ^ (~s[4] & s[6])) + K[i] + w[i]) | 0;\n      const t2 = ((rotr(s[0], 2) ^ rotr(s[0], 13) ^ rotr(s[0], 22)) + ((s[0] & s[1]) ^ (s[0] & s[2]) ^ (s[1] & s[2]))) | 0;\n      s.unshift((t1 + t2) | 0); s.pop(); s[4] = (s[4] + t1) | 0;\n    }\n    for (let i = 0; i < 8; i++) H[i] = (H[i] + s[i]) | 0;\n  }\n  const out = new Uint8Array(32);\n  const outView = new DataView(out.buffer);\n  H.forEach((h, i) => outView.setInt32(i * 4, h));\n  return out;\n};\nconst hmacHex = (secret, body) => {\n  let key = new TextEncoder().encode(secret);\n  if (key.length > 64) key = sha256(key);\n  const pad = (x) => { const p = new Uint8Array(64).fill(x); key.forEach((b, i) => { p[i] ^= b; }); return p; };\n  const join = (a, b) => { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };\n  return [...sha256(join(pad(0x5c), sha256(join(pad(0x36), body))))].map((b) => b.toString(16).padStart(2, '0')).join('');\n};\nconst isGenuine = async () => {\n  if (!$env.META_APP_SECRET) return true;\n  const body = new Uint8Array(await this.helpers.getBinaryDataBuffer(0, 'data'));\n  const expected = `sha256=${hmacHex($env.META_APP_SECRET, body)}`;\n  const given = String($input.first().json.headers['x-hub-signature-256'] || '');\n  let difference = expected.length ^ given.length;\n  for (let i = 0; i < expected.length; i++) difference |= expected.charCodeAt(i) ^ (given.charCodeAt(i) || 0);\n  return difference === 0;\n};\n// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\n// The dashboard may hold a numeric id, a @name or a profile link. For names, Meta is asked which Pages the token manages.\nconst plain = (value) => {\n  const text = String(value || '').trim().toLowerCase();\n  return text.match(/[?&]id=(\\d+)/)?.[1] || text.replace(/^https?:\\/\\/[^/]+\\//, '').replace(/^@/, '').replace(/[/?].*$/, '');\n};\nlet pages;\nconst managedPages = async () => (pages ||= must('Listing the connected Pages', await http({ method: 'GET', url: `${GRAPH}/me/accounts`, headers: metaAuth(),\n  qs: { fields: 'id,username,access_token,followers_count,instagram_business_account{id,username,followers_count}', limit: 100 } })).data || []);\nconst pick = (accounts, ...names) => {\n  const wanted = names.map(plain).filter(Boolean);\n  return accounts.find((a) => a && (wanted.includes(String(a.id)) || wanted.includes(String(a.username || '').toLowerCase()))) || null;\n};\nconst findAccount = async (id, fields, list, ...names) => (id\n  ? { id, ...must('Reading the social account', await http({ method: 'GET', url: `${GRAPH}/${id}`, qs: { fields }, headers: metaAuth() })) }\n  : names.some(Boolean) ? pick(list(await managedPages()), ...names) : null);\nconst first = (project, value, fallback) => realId(value) || (project.slug === 'pocket-pager' ? realId(fallback) : null);\nconst findPage = (p) => findAccount(first(p, p.fb_page_id, $env.POCKET_PAGER_FB_PAGE_ID), 'id,access_token,followers_count', (all) => all, p.fb_page_id, p.fb_page_url);\nconst findInstagram = (p) => findAccount(first(p, p.ig_account_id, $env.POCKET_PAGER_IG_ACCOUNT_ID), 'id,followers_count', (all) => all.map((x) => x.instagram_business_account), p.ig_account_id, p.ig_profile_url);\nconst started_at = new Date().toISOString();\nif (!(await isGenuine())) return [];\n// Postgres cannot store NUL characters.\nconst body = JSON.parse(JSON.stringify($input.first().json.body || {}).replace(/\\\\u0000/g, ''));\nconst demo = $env.DEMO_MODE !== 'false';\nconst items = [];\nfor (const entry of body.entry || []) for (const change of entry.changes || []) {\n  const v = change.value || {};\n  const account_id = String(entry.id || '');\n  if (body.object === 'instagram' && change.field === 'comments') {\n    if (!v.id || !v.text || String(v.from?.id) === account_id || v.from?.self_ig_scoped_id) continue;\n    items.push({ platform: 'instagram', account_id, comment_id: String(v.id), commenter_name: v.from?.username || '', comment_text: String(v.text).trim() });\n  } else if (body.object === 'page' && change.field === 'feed') {\n    if (v.item !== 'comment' || v.verb !== 'add' || !v.comment_id || !v.message || String(v.from?.id) === account_id) continue;\n    items.push({ platform: 'facebook', account_id, comment_id: String(v.comment_id), commenter_name: v.from?.name || '', comment_text: String(v.message).trim() });\n  }\n}\n// Short form for local tests, demo mode only: { \"project_slug\", \"comment_text\", \"commenter_name\", \"platform\" }\nif (demo && !body.entry && body.comment_text) {\n  items.push({ platform: body.platform === 'instagram' ? 'instagram' : 'facebook', account_id: '', project_slug: String(body.project_slug || ''),\n    comment_id: String(body.comment_id || `test-${Date.now()}-${Math.random()}`), commenter_name: String(body.commenter_name || ''), comment_text: String(body.comment_text).trim() });\n}\n// Meta sends the numeric account id. The dashboard may only hold the account's name, so look that up too.\nconst known = !demo && items.length ? await managedPages().catch(() => []) : [];\nconst accounts = known.concat(known.map((p) => p.instagram_business_account).filter(Boolean));\nreturn items.map((i) => ({ json: { started_at, project_slug: '', account_name: plain(accounts.find((a) => a.id === i.account_id)?.username || i.account_id), ...i } }));"
+      }
+    },
+    {
+      "id": "orbitDigest00004-32",
+      "name": "Skip Repeated Comments",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        440,
+        1000
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.comment_id }}",
+        "options": {
+          "scope": "node",
+          "historySize": 10000
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-33",
+      "name": "Find Project For Comment",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        1000
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT m.*, COALESCE((SELECT is_active FROM workflow_settings WHERE id = 'wf-04'), TRUE) AS is_active,\n  p.id AS project_id, p.slug, p.name AS project_name, p.whatsapp_number, p.public_price_summary, p.brand_voice_rules\nFROM jsonb_to_record($1::jsonb) AS m(started_at text, project_slug text, platform text, account_id text, account_name text, comment_id text, commenter_name text, comment_text text)\nLEFT JOIN LATERAL (\n  SELECT * FROM projects\n  WHERE status = 'active' AND (slug = m.project_slug OR (m.account_id <> '' AND (m.account_id IN (fb_page_id, ig_account_id)\n    OR (slug = 'pocket-pager' AND m.account_id IN ($2::text, $3::text))\n    OR m.account_name IN (SELECT lower(regexp_replace(regexp_replace(link, '^https?://[^/]+/', ''), '^@|[/?].*$', '', 'g'))\n      FROM unnest(CASE m.platform WHEN 'instagram' THEN ARRAY[ig_account_id, ig_profile_url] ELSE ARRAY[fb_page_id, fb_page_url] END) AS link))))\n  ORDER BY created_at LIMIT 1\n) p ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json), $env.POCKET_PAGER_FB_PAGE_ID || '', $env.POCKET_PAGER_IG_ACCOUNT_ID || '' ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-34",
+      "name": "Are Replies Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        1000
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-33",
+              "leftValue": "={{ $json.is_active }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitDigest00004-35",
+      "name": "Answer Comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        900
+      ],
+      "parameters": {
+        "jsCode": "// Egypt consumer law: a price question always gets the full EGP price in PUBLIC, plus a private message.\n// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\nconst demo = $env.DEMO_MODE !== 'false';\nconst digits = (s) => String(s || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/(\\d)[,،٬](?=\\d{3})/g, '$1');\nconst out = [];\nfor (const { json: c } of $input.all()) {\n  const row = { ...c, outcome: 'ignored', public_reply: null, private_reply: null, problem: null };\n  out.push(row);\n  if (!c.project_id) { row.outcome = 'failed'; row.problem = 'No project is linked to this page'; continue; }\n  try {\n    const a = must('The comment service', await http({\n      method: 'POST', url: `${$env.SERVICES_BASE_URL || 'http://backend:4000'}/api/intel/comment-reply`, timeout: 90000,\n      headers: { 'X-Service-Token': $env.SERVICE_TOKEN || '' },\n      body: { projectSlug: c.slug, projectName: c.project_name, platform: c.platform, commenterName: c.commenter_name || undefined, commentText: c.comment_text,\n        publicPriceSummary: c.public_price_summary || undefined, whatsappNumber: c.whatsapp_number || undefined, brandVoiceRules: c.brand_voice_rules || undefined },\n    }));\n    if (!a.isPriceOrInfoInquiry) continue;\n    if (!c.public_price_summary) { row.outcome = 'failed'; row.problem = `${c.project_name} has no public price text, so the comment was not answered`; continue; }\n    // Safety net: every price must be in the public reply, whatever the AI wrote.\n    const prices = digits(c.public_price_summary).match(/\\d{2,}/g) || [];\n    const reply = digits(a.publicCommentReply);\n    row.public_reply = prices.length && prices.every((p) => reply.includes(p)) ? a.publicCommentReply : `${a.publicCommentReply}\\n${c.public_price_summary}`;\n    row.private_reply = a.dmFollowUp;\n    if (demo) { row.outcome = 'answered'; continue; }\n\n    let token = null;\n    if (c.platform === 'facebook') token = must('Reading the Page token', await http({ method: 'GET', url: `${GRAPH}/${c.account_id}`, qs: { fields: 'access_token' }, headers: metaAuth() })).access_token;\n    must('Posting the public reply', await http({ method: 'POST', headers: metaAuth(token), body: { message: row.public_reply },\n      url: `${GRAPH}/${c.comment_id}/${c.platform === 'instagram' ? 'replies' : 'comments'}` }));\n    row.outcome = 'answered';\n    // One private reply per comment, within 7 days. The public answer already stands if this one is refused.\n    must('Sending the private message', await http({ method: 'POST', url: `${GRAPH}/${c.account_id}/messages`, headers: metaAuth(token),\n      body: { recipient: { comment_id: c.comment_id }, message: { text: String(row.private_reply).slice(0, 1000) } } }));\n  } catch (error) {\n    if (row.outcome !== 'answered') row.outcome = 'failed';\n    row.problem = error.message.slice(0, 300);\n  }\n}\nreturn out.map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "orbitDigest00004-36",
+      "name": "Summarize Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1000
+      ],
+      "parameters": {
+        "jsCode": "const demo = $env.DEMO_MODE !== 'false';\nconst first = $('Find Project For Comment').first().json;\nconst base = { trigger_type: 'webhook_comment', started_at: first.started_at, project_id: first.project_id, error_message: null };\nif (first.is_active === false) {\n  return [{ json: { ...base, status: 'warning', items_processed: 0, summary: `Not answered: comment replies are paused. New comment on ${first.project_name || 'a page'} from ${first.commenter_name || 'a customer'}.` } }];\n}\nconst rows = $('Answer Comments').all().map((i) => i.json);\nconst answered = rows.filter((r) => r.outcome === 'answered').length;\nconst problems = rows.filter((r) => r.problem).map((r) => r.problem);\nconst where = `${first.project_name || 'unknown project'}, ${first.platform === 'instagram' ? 'Instagram' : 'Facebook'}`;\nconst who = first.commenter_name || 'a customer';\nconst summary = answered\n  ? `${demo ? `Prepared a demo answer for ${who}` : `Answered ${who}`} with the public EGP price and a private message (${where}).`\n  : problems.length ? `Could not answer a comment from ${who} (${where}).` : `A comment from ${who} did not ask about price or details, so no reply was needed (${where}).`;\nreturn [{ json: { ...base, status: problems.length ? (answered ? 'warning' : 'failed') : demo ? 'demo' : 'success', items_processed: answered,\n  error_message: problems.length ? problems.join(' | ').slice(0, 1500) : null, summary } }];"
+      }
+    },
+    {
+      "id": "orbitDigest00004-37",
+      "name": "Write Run Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2000,
+        1000
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_runs (project_id, workflow_name, trigger_type, status, items_processed, error_message, summary, started_at, finished_at)\nVALUES ($1::uuid, '04-comment-to-dm-and-weekly-digest.json', $2::text, $3::text, $4::int, $5::text, $6::text, $7::timestamptz, NOW())\nRETURNING id, status, summary;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id ?? null, $json.trigger_type, $json.status, $json.items_processed ?? 0, $json.error_message ?? null, $json.summary, $json.started_at ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitDigest00004-38",
+      "name": "On Unexpected Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "orbitDigest00004-39",
+      "name": "Describe Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        1300
+      ],
+      "parameters": {
+        "jsCode": "// An unexpected error stopped the run. This branch writes the one \"failed\" row for it.\nconst e = $input.first().json;\nconst run = e.execution || e.trigger || {};\nconst message = String(run.error?.message || 'Unknown error').slice(0, 900);\nconst step = run.lastNodeExecuted ? ` at step \"${run.lastNodeExecuted}\"` : '';\nconst established = run.executionContext?.establishedAt;\nreturn [{ json: {\n  project_id: null,\n  trigger_type: run.mode === 'trigger' ? 'schedule_cron' : 'webhook_post',\n  status: 'failed',\n  items_processed: 0,\n  error_message: message,\n  summary: `The run stopped${step}: ${message}`.slice(0, 500),\n  started_at: established ? new Date(established).toISOString() : new Date().toISOString(),\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Every Friday 21:00": {
+      "main": [
+        [
+          {
+            "node": "Start Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Run (POST)": {
+      "main": [
+        [
+          {
+            "node": "Has Service Token?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Service Token?": {
+      "main": [
+        [
+          {
+            "node": "Accept Run (202)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept Run (202)": {
+      "main": [
+        [
+          {
+            "node": "Start Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Run": {
+      "main": [
+        [
+          {
+            "node": "Read Pause Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Pause Switch": {
+      "main": [
+        [
+          {
+            "node": "Is It Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is It Active?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Active Projects",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Active Projects": {
+      "main": [
+        [
+          {
+            "node": "Next Project",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next Project": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Weekly Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Weekly Report": {
+      "main": [
+        [
+          {
+            "node": "Read Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Report": {
+      "main": [
+        [
+          {
+            "node": "Send It For Real?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send It For Real?": {
+      "main": [
+        [
+          {
+            "node": "Send Digest Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Digest Text": {
+      "main": [
+        [
+          {
+            "node": "Was Text Sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was Text Sent?": {
+      "main": [
+        [
+          {
+            "node": "Mark Report Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Report Sent": {
+      "main": [
+        [
+          {
+            "node": "Create Voice Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Voice Note": {
+      "main": [
+        [
+          {
+            "node": "Got A Voice Note?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Got A Voice Note?": {
+      "main": [
+        [
+          {
+            "node": "Download Voice Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Voice Note": {
+      "main": [
+        [
+          {
+            "node": "Upload Voice Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Voice Note": {
+      "main": [
+        [
+          {
+            "node": "Send Voice Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Voice Note": {
+      "main": [
+        [
+          {
+            "node": "Project Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Project Result": {
+      "main": [
+        [
+          {
+            "node": "Next Project",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comments Verify (GET)": {
+      "main": [
+        [
+          {
+            "node": "Comments: Check Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comments: Check Verify Token": {
+      "main": [
+        [
+          {
+            "node": "Comments: Is Token Right?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comments: Is Token Right?": {
+      "main": [
+        [
+          {
+            "node": "Comments: Return Challenge (200)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Comments: Refuse (403)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Comment (POST)": {
+      "main": [
+        [
+          {
+            "node": "Read Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Comments": {
+      "main": [
+        [
+          {
+            "node": "Skip Repeated Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Repeated Comments": {
+      "main": [
+        [
+          {
+            "node": "Find Project For Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Project For Comment": {
+      "main": [
+        [
+          {
+            "node": "Are Replies Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Are Replies Active?": {
+      "main": [
+        [
+          {
+            "node": "Answer Comments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Comments": {
+      "main": [
+        [
+          {
+            "node": "Summarize Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Unexpected Error": {
+      "main": [
+        [
+          {
+            "node": "Describe Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe Error": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Run": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Comment": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -1,0 +1,570 @@
+{
+  "id": "orbitMetrics0002",
+  "name": "ORBIT 02 - Social And Ads Metrics Sync",
+  "active": false,
+  "nodes": [
+    {
+      "id": "orbitMetrics0002-01",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -320
+      ],
+      "parameters": {
+        "content": "## 02 - Social and ads metrics\nRuns every 6 hours, or from the dashboard.\n\nLive: reads every project's own Facebook Page, Instagram account and TikTok account, plus the ad account. Campaigns are matched by `external_campaign_id`. Yesterday and today are saved, so late numbers are corrected.\n\nDEMO_MODE: saves one estimated snapshot for **today only**, based on the latest earlier day. Running it again the same day gives the same numbers.",
+        "width": 620,
+        "height": 260,
+        "color": 4
+      }
+    },
+    {
+      "id": "orbitMetrics0002-02",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */6 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-03",
+      "name": "Manual Run (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "orbit-run-metrics",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "orbit-post-orbit-run-metrics"
+    },
+    {
+      "id": "orbitMetrics0002-04",
+      "name": "Has Service Token?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-3",
+              "leftValue": "={{ Boolean($env.SERVICE_TOKEN) && $json.headers['x-service-token'] === $env.SERVICE_TOKEN }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitMetrics0002-05",
+      "name": "Accept Run (202)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, accepted: true, workflow: 'wf-02' }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-06",
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        380
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Unauthorized', message: 'A valid X-Service-Token header is required.' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-07",
+      "name": "Start Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Stamps the real start time. Everything after this reads it from here.\nconst fromSchedule = $input.first().json.timestamp !== undefined;\nreturn [{ json: { trigger_type: fromSchedule ? 'schedule_cron' : 'manual', started_at: new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "orbitMetrics0002-08",
+      "name": "Read Pause Switch",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COALESCE((SELECT is_active FROM workflow_settings WHERE id = 'wf-02'), TRUE) AS is_active;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-09",
+      "name": "Is It Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-8",
+              "leftValue": "={{ $json.is_active }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitMetrics0002-10",
+      "name": "Is Demo Mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-9",
+              "leftValue": "={{ $env.DEMO_MODE !== 'false' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitMetrics0002-11",
+      "name": "Save Demo Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1560,
+        -200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH latest AS (\n  SELECT DISTINCT ON (s.project_id, s.platform) s.*\n  FROM daily_analytics_snapshots s JOIN projects p ON p.id = s.project_id AND p.status = 'active'\n  WHERE s.snapshot_date < (NOW() AT TIME ZONE 'Africa/Cairo')::date\n  ORDER BY s.project_id, s.platform, s.snapshot_date DESC\n), estimate AS (\n  -- Same factor all day for one project and platform, between 0.93 and 1.07\n  SELECT l.*, 0.93 + (abs(hashtext(l.project_id::text || l.platform || (NOW() AT TIME ZONE 'Africa/Cairo')::date::text)) % 15) / 100.0 AS f FROM latest l\n), saved AS (\n  INSERT INTO daily_analytics_snapshots (project_id, platform, snapshot_date, views, reach, followers, followers_delta, engagement, clicks, whatsapp_clicks, spend_egp)\n  SELECT project_id, platform, (NOW() AT TIME ZONE 'Africa/Cairo')::date, round(views * f), round(reach * f), followers + round(followers_delta * f), round(followers_delta * f),\n    round(engagement * f), round(clicks * f), round(whatsapp_clicks * f), round(spend_egp * f, 2)\n  FROM estimate\n  ON CONFLICT (project_id, platform, snapshot_date) DO UPDATE SET\n    views = EXCLUDED.views, reach = EXCLUDED.reach, followers = EXCLUDED.followers, followers_delta = EXCLUDED.followers_delta,\n    engagement = EXCLUDED.engagement, clicks = EXCLUDED.clicks, whatsapp_clicks = EXCLUDED.whatsapp_clicks, spend_egp = EXCLUDED.spend_egp\n  RETURNING project_id\n)\nSELECT count(*)::int AS snapshots, count(DISTINCT project_id)::int AS projects FROM saved;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-12",
+      "name": "Load Projects And Campaigns",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COALESCE((SELECT json_agg(json_build_object(\n    'id', p.id, 'slug', p.slug, 'name', p.name, 'fb_page_id', p.fb_page_id, 'fb_page_url', p.fb_page_url, 'ig_account_id', p.ig_account_id,\n    'ig_profile_url', p.ig_profile_url, 'tiktok_handle', p.tiktok_handle, 'tiktok_profile_url', p.tiktok_profile_url,\n    'snapshots', COALESCE((SELECT json_agg(json_build_object('platform', s.platform, 'snapshot_date', s.snapshot_date::text, 'views', s.views, 'reach', s.reach,\n        'engagement', s.engagement, 'clicks', s.clicks, 'whatsapp_clicks', s.whatsapp_clicks, 'spend_egp', s.spend_egp))\n      FROM daily_analytics_snapshots s WHERE s.project_id = p.id AND s.snapshot_date >= (NOW() AT TIME ZONE 'Africa/Cairo')::date - 1), '[]'::json),\n    'posts', COALESCE((SELECT json_agg(x) FROM (\n      SELECT c.id, c.platform, c.external_post_id, c.views, c.likes, c.comments, c.shares FROM content_posts c\n      WHERE c.project_id = p.id AND c.status = 'published' AND c.external_post_id ~ '^[0-9_]+$' AND c.published_at > NOW() - INTERVAL '30 days'\n      ORDER BY c.published_at DESC LIMIT 40) x), '[]'::json)\n  ) ORDER BY p.created_at) FROM projects p WHERE p.status = 'active'), '[]'::json) AS projects,\n  COALESCE((SELECT json_agg(json_build_object('id', a.id, 'project_id', a.project_id, 'external_campaign_id', a.external_campaign_id))\n    FROM paid_ad_campaigns a WHERE COALESCE(a.external_campaign_id, '') <> '' AND a.platform <> 'tiktok'), '[]'::json) AS campaigns;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-13",
+      "name": "Read Social Accounts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Reads real numbers for every project from its OWN accounts. One failing account never blocks the others.\n// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\n// The dashboard may hold a numeric id, a @name or a profile link. For names, Meta is asked which Pages the token manages.\nconst plain = (value) => {\n  const text = String(value || '').trim().toLowerCase();\n  return text.match(/[?&]id=(\\d+)/)?.[1] || text.replace(/^https?:\\/\\/[^/]+\\//, '').replace(/^@/, '').replace(/[/?].*$/, '');\n};\nlet pages;\nconst managedPages = async () => (pages ||= must('Listing the connected Pages', await http({ method: 'GET', url: `${GRAPH}/me/accounts`, headers: metaAuth(),\n  qs: { fields: 'id,username,access_token,followers_count,instagram_business_account{id,username,followers_count}', limit: 100 } })).data || []);\nconst pick = (accounts, ...names) => {\n  const wanted = names.map(plain).filter(Boolean);\n  return accounts.find((a) => a && (wanted.includes(String(a.id)) || wanted.includes(String(a.username || '').toLowerCase()))) || null;\n};\nconst findAccount = async (id, fields, list, ...names) => (id\n  ? { id, ...must('Reading the social account', await http({ method: 'GET', url: `${GRAPH}/${id}`, qs: { fields }, headers: metaAuth() })) }\n  : names.some(Boolean) ? pick(list(await managedPages()), ...names) : null);\nconst first = (project, value, fallback) => realId(value) || (project.slug === 'pocket-pager' ? realId(fallback) : null);\nconst findPage = (p) => findAccount(first(p, p.fb_page_id, $env.POCKET_PAGER_FB_PAGE_ID), 'id,access_token,followers_count', (all) => all, p.fb_page_id, p.fb_page_url);\nconst findInstagram = (p) => findAccount(first(p, p.ig_account_id, $env.POCKET_PAGER_IG_ACCOUNT_ID), 'id,followers_count', (all) => all.map((x) => x.instagram_business_account), p.ig_account_id, p.ig_profile_url);\nconst TIKTOK = 'https://open.tiktokapis.com/v2';\nconst { projects, campaigns } = $input.first().json;\nconst cairoDay = (offset) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date(Date.now() + offset * 86400000));\nconst today = cairoDay(0), yesterday = cairoDay(-1);\n// Unix seconds of 00:00 Cairo on a date (handles summer time).\nconst cairoMidnight = (date) => {\n  const utc = Date.parse(`${date}T00:00:00Z`);\n  const local = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' }).format(new Date(utc));\n  return (utc - Number(local) * 3600000) / 1000;\n};\nconst num = (v) => Math.max(0, Math.round(Number(v) || 0));\nconst warnings = [], snapshots = [], campaignRows = [], postRows = [];\nconst attempt = async (label, work) => {\n  try { return await work(); } catch (error) { warnings.push(`${label}: ${error.message}`.slice(0, 300)); return null; }\n};\nconst chats = (row) => num((row.actions || []).find((a) => a.action_type === 'onsite_conversion.messaging_conversation_started_7d')?.value);\n\n// ---- Paid ads: mapped to projects by external_campaign_id ----\nconst adDaily = {}; // \"project|platform|date\" -> { spend, clicks, chats }\nconst byExternal = new Map(campaigns.map((c) => [String(c.external_campaign_id), c]));\nconst account = realId(String($env.META_AD_ACCOUNT_ID || '').replace(/^act_/, ''));\nlet adsLoaded = false;\nif (account) {\n  await attempt('Meta ads', async () => {\n    const pages = async (qs) => {\n      const rows = [];\n      let after = null;\n      for (let page = 0; page < 20; page++) {\n        const body = must('Reading ad insights', await http({ method: 'GET', url: `${GRAPH}/act_${account}/insights`, headers: metaAuth(), qs: { level: 'campaign', limit: 200, ...qs, ...(after ? { after } : {}) } }));\n        rows.push(...(body.data || []));\n        after = body.paging?.next ? body.paging.cursors?.after : null;\n        if (!after) break;\n      }\n      return rows;\n    };\n    const fields = 'campaign_id,campaign_name,account_currency,spend,impressions,reach,clicks,actions';\n    const totals = await pages({ date_preset: 'maximum', fields });\n    const daily = await pages({ time_range: JSON.stringify({ since: yesterday, until: today }), time_increment: 1, breakdowns: 'publisher_platform', fields });\n    const currency = totals[0]?.account_currency;\n    if (currency && currency !== 'EGP') throw new Error(`the ad account is billed in ${currency}, so spend was not saved as EGP`);\n    for (const row of totals) {\n      const known = byExternal.get(String(row.campaign_id));\n      if (known) campaignRows.push({ id: known.id, spend: Number(row.spend) || 0, impressions: num(row.impressions), reach: num(row.reach), clicks: num(row.clicks), leads: chats(row) });\n    }\n    const unknown = totals.filter((r) => !byExternal.has(String(r.campaign_id))).length;\n    if (unknown) warnings.push(`Meta ads: ${unknown} campaign(s) are not linked to a project (external_campaign_id is missing)`);\n    for (const row of daily) {\n      const known = byExternal.get(String(row.campaign_id));\n      if (!known) continue;\n      const platform = row.publisher_platform === 'instagram' ? 'instagram' : 'facebook';\n      const sum = (adDaily[`${known.project_id}|${platform}|${row.date_start}`] ||= { spend: 0, clicks: 0, chats: 0 });\n      sum.spend += Number(row.spend) || 0; sum.clicks += num(row.clicks); sum.chats += chats(row);\n    }\n    adsLoaded = true;\n  });\n}\n\n// TikTok tokens expire after 24 hours. The backend keeps them and refreshes them; ask it each time.\nconst tiktokToken = async () => {\n  const res = await http({ method: 'GET', url: `${$env.SERVICES_BASE_URL || 'http://backend:4000'}/api/integrations/tiktok/token`, headers: { 'X-Service-Token': $env.SERVICE_TOKEN || '' } });\n  if (!res.ok) throw new Error(`Asking the backend for the TikTok token failed (HTTP ${res.status})`);\n  return res.body;\n};\nconst tiktok = await attempt('TikTok token', tiktokToken);\nif (tiktok && !tiktok.accessToken && tiktok.source !== 'none') warnings.push(`TikTok: ${tiktok.reason}`);\nconst tiktokHeaders = { Authorization: `Bearer ${tiktok?.accessToken || ''}`, 'Content-Type': 'application/json' };\nconst tiktokUser = tiktok?.accessToken\n  ? await attempt('TikTok account', async () => must('Reading the TikTok account', await http({ method: 'GET', url: `${TIKTOK}/user/info/`, qs: { fields: 'open_id,username,follower_count' }, headers: tiktokHeaders })).data.user)\n  : null;\nlet connected = 0;\n\nfor (const project of projects) {\n  // Values already stored for yesterday/today are kept for anything the API did not return.\n  const stored = (platform, date) => project.snapshots.find((s) => s.platform === platform && s.snapshot_date === date) || {};\n  const save = (platform, date, fresh) => {\n    const old = stored(platform, date);\n    const ads = adDaily[`${project.id}|${platform}|${date}`] || { spend: 0, clicks: 0, chats: 0 };\n    const metaAds = adsLoaded && platform !== 'tiktok';\n    const value = (key) => num(fresh[key] ?? old[key]);\n    snapshots.push({\n      project_id: project.id, platform, snapshot_date: date,\n      views: value('views'), reach: value('reach'), engagement: value('engagement'),\n      followers: fresh.followers ?? null,\n      clicks: fresh.clicks === undefined ? num(old.clicks) : num(fresh.clicks) + (metaAds ? ads.clicks : 0),\n      whatsapp_clicks: metaAds ? ads.chats : num(old.whatsapp_clicks),\n      spend_egp: metaAds ? Number(ads.spend.toFixed(2)) : Number(old.spend_egp) || 0,\n    });\n  };\n\n  await attempt(`${project.name} Facebook`, async () => {\n    const page = await findPage(project);\n    if (!page) { if (project.fb_page_id || project.fb_page_url) throw new Error('the Meta token does not manage this Page'); return; }\n    const pageId = page.id;\n    const headers = metaAuth(page.access_token);\n    const body = must('Reading Page insights', await http({ method: 'GET', url: `${GRAPH}/${pageId}/insights`, headers, qs: {\n      metric: 'page_media_view,page_total_media_view_unique,page_post_engagements,page_total_actions', period: 'day', since: yesterday, until: cairoDay(1) } }));\n    connected++;\n    const names = { page_media_view: 'views', page_total_media_view_unique: 'reach', page_post_engagements: 'engagement', page_total_actions: 'clicks' };\n    const days = { [yesterday]: {}, [today]: {} };\n    for (const metric of body.data || []) for (const point of metric.values || []) {\n      // end_time is midnight Pacific at the END of the day it describes.\n      const date = new Date(Date.parse(point.end_time) - 12 * 3600000).toISOString().slice(0, 10);\n      if (days[date]) days[date][names[metric.name]] = point.value;\n    }\n    days[today].followers = num(page.followers_count);\n    for (const date of [yesterday, today]) save('facebook', date, days[date]);\n    for (const post of project.posts.filter((p) => p.platform === 'facebook')) await attempt(`${project.name} Facebook post`, async () => {\n      const p = must('Reading a post', await http({ method: 'GET', url: `${GRAPH}/${post.external_post_id}`, headers, qs: {\n        fields: 'shares,reactions.limit(0).summary(total_count),comments.limit(0).summary(total_count),insights.metric(post_media_view,post_total_media_view_unique,post_clicks)' } }));\n      const insight = (name) => (p.insights?.data || []).find((m) => m.name === name)?.values?.[0]?.value ?? null;\n      postRows.push({ id: post.id, views: insight('post_media_view'), reach: insight('post_total_media_view_unique'), clicks: insight('post_clicks'),\n        likes: p.reactions?.summary?.total_count ?? null, comments: p.comments?.summary?.total_count ?? null, shares: p.shares?.count ?? 0, saves: null });\n    });\n  });\n\n  await attempt(`${project.name} Instagram`, async () => {\n    const headers = metaAuth();\n    const profile = await findInstagram(project);\n    if (!profile) { if (project.ig_account_id || project.ig_profile_url) throw new Error('the Meta token does not manage this account'); return; }\n    const igId = profile.id;\n    const fresh = {};\n    for (const date of [yesterday, today]) {\n      const since = cairoMidnight(date);\n      const body = must('Reading Instagram insights', await http({ method: 'GET', url: `${GRAPH}/${igId}/insights`, headers, qs: {\n        metric: 'views,reach,total_interactions,profile_links_taps', period: 'day', metric_type: 'total_value', since, until: Math.min(since + 86400, Math.floor(Date.now() / 1000)) } }));\n      const value = (name) => (body.data || []).find((m) => m.name === name)?.total_value?.value;\n      fresh[date] = { views: value('views'), reach: value('reach'), engagement: value('total_interactions'), clicks: value('profile_links_taps') ?? 0 };\n    }\n    connected++;\n    fresh[today].followers = num(profile.followers_count);\n    for (const date of [yesterday, today]) save('instagram', date, fresh[date]);\n    for (const post of project.posts.filter((p) => p.platform === 'instagram')) await attempt(`${project.name} Instagram post`, async () => {\n      const body = must('Reading a post', await http({ method: 'GET', url: `${GRAPH}/${post.external_post_id}/insights`, headers, qs: { metric: 'views,reach,likes,comments,shares,saved' } }));\n      const value = (name) => (body.data || []).find((m) => m.name === name)?.values?.[0]?.value ?? null;\n      postRows.push({ id: post.id, views: value('views'), reach: value('reach'), likes: value('likes'), comments: value('comments'), shares: value('shares'), saves: value('saved'), clicks: null });\n    });\n  });\n\n  const handle = plain(project.tiktok_handle || project.tiktok_profile_url);\n  if (tiktokUser && handle && handle === String(tiktokUser.username || '').toLowerCase()) await attempt(`${project.name} TikTok`, async () => {\n    // TikTok only gives lifetime totals per video, so the day's number is how much they grew since the last sync.\n    const tracked = project.posts.filter((p) => p.platform === 'tiktok' && /^\\d+$/.test(p.external_post_id)).slice(0, 20);\n    let views = 0, engagement = 0;\n    if (tracked.length) {\n      const body = must('Reading TikTok videos', await http({ method: 'POST', url: `${TIKTOK}/video/query/`, qs: { fields: 'id,view_count,like_count,comment_count,share_count' }, headers: tiktokHeaders, body: { filters: { video_ids: tracked.map((p) => p.external_post_id) } } }));\n      for (const video of body.data?.videos || []) {\n        const post = tracked.find((p) => p.external_post_id === String(video.id));\n        if (!post) continue;\n        views += Math.max(0, num(video.view_count) - num(post.views));\n        engagement += Math.max(0, num(video.like_count) + num(video.comment_count) + num(video.share_count) - num(post.likes) - num(post.comments) - num(post.shares));\n        postRows.push({ id: post.id, views: video.view_count, reach: null, likes: video.like_count, comments: video.comment_count, shares: video.share_count, saves: null, clicks: null });\n      }\n    }\n    connected++;\n    const old = stored('tiktok', today);\n    save('tiktok', today, { views: num(old.views) + views, engagement: num(old.engagement) + engagement, followers: num(tiktokUser.follower_count) });\n  });\n}\n\nif (!connected && !warnings.length) warnings.push('No Facebook, Instagram or TikTok account is connected to a project');\nreturn [{ json: { connected, snapshots, campaigns: campaignRows, posts: postRows, warnings } }];"
+      }
+    },
+    {
+      "id": "orbitMetrics0002-14",
+      "name": "Save Real Metrics",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2000,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH input AS (SELECT $1::jsonb AS j), s AS (\n  SELECT x.*, e.followers AS same_followers, e.followers_delta AS same_delta, b.followers AS before_followers\n  FROM input, jsonb_to_recordset(input.j -> 'snapshots') AS x(project_id uuid, platform text, snapshot_date date, views int, reach int, followers int, engagement int, clicks int, whatsapp_clicks int, spend_egp numeric)\n  LEFT JOIN daily_analytics_snapshots e ON e.project_id = x.project_id AND e.platform = x.platform AND e.snapshot_date = x.snapshot_date\n  LEFT JOIN LATERAL (SELECT d.followers FROM daily_analytics_snapshots d WHERE d.project_id = x.project_id AND d.platform = x.platform\n    AND d.snapshot_date < x.snapshot_date ORDER BY d.snapshot_date DESC LIMIT 1) b ON TRUE\n), snap AS (\n  INSERT INTO daily_analytics_snapshots (project_id, platform, snapshot_date, views, reach, followers, followers_delta, engagement, clicks, whatsapp_clicks, spend_egp)\n  SELECT project_id, platform, snapshot_date, views, reach, COALESCE(followers, same_followers, before_followers, 0),\n    CASE WHEN followers IS NULL THEN COALESCE(same_delta, 0) WHEN before_followers IS NULL THEN 0 ELSE followers - before_followers END,\n    engagement, clicks, whatsapp_clicks, spend_egp\n  FROM s\n  ON CONFLICT (project_id, platform, snapshot_date) DO UPDATE SET\n    views = EXCLUDED.views, reach = EXCLUDED.reach, followers = EXCLUDED.followers, followers_delta = EXCLUDED.followers_delta,\n    engagement = EXCLUDED.engagement, clicks = EXCLUDED.clicks, whatsapp_clicks = EXCLUDED.whatsapp_clicks, spend_egp = EXCLUDED.spend_egp\n  RETURNING 1\n), camp AS (\n  UPDATE paid_ad_campaigns a SET total_spend_egp = x.spend, impressions = x.impressions, reach = x.reach, clicks = x.clicks, whatsapp_leads = x.leads, updated_at = NOW()\n  FROM input, jsonb_to_recordset(input.j -> 'campaigns') AS x(id uuid, spend numeric, impressions int, reach int, clicks int, leads int)\n  WHERE a.id = x.id RETURNING 1\n), post AS (\n  UPDATE content_posts c SET views = COALESCE(x.views, c.views), reach = COALESCE(x.reach, c.reach), likes = COALESCE(x.likes, c.likes), comments = COALESCE(x.comments, c.comments),\n    shares = COALESCE(x.shares, c.shares), saves = COALESCE(x.saves, c.saves), clicks = COALESCE(x.clicks, c.clicks)\n  FROM input, jsonb_to_recordset(input.j -> 'posts') AS x(id uuid, views int, reach int, likes int, comments int, shares int, saves int, clicks int)\n  WHERE c.id = x.id RETURNING 1\n)\nSELECT (SELECT count(*) FROM snap)::int AS snapshots, (SELECT count(*) FROM camp)::int AS campaigns, (SELECT count(*) FROM post)::int AS posts;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-15",
+      "name": "Summarize Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "const start = $('Start Run').first().json;\nconst plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;\nconst base = { ...start, project_id: null, error_message: null };\n\nif ($('Read Pause Switch').first().json.is_active === false) {\n  return [{ json: { ...base, status: 'warning', items_processed: 0, summary: 'Skipped: this automation is paused in the dashboard.' } }];\n}\nif ($('Save Demo Snapshot').isExecuted) {\n  const r = $('Save Demo Snapshot').first().json;\n  return [{ json: { ...base, status: 'demo', items_processed: r.snapshots,\n    summary: r.snapshots\n      ? `Demo numbers: estimated today's results for ${plural(r.projects, 'project')} from their latest saved day. No social account was read.`\n      : 'Demo run: no project has an earlier day to estimate from, so nothing was saved.' } }];\n}\nconst fetched = $('Read Social Accounts').first().json;\nconst saved = $('Save Real Metrics').first().json;\nconst worked = fetched.connected > 0 || saved.campaigns > 0;\nreturn [{ json: { ...base, status: !fetched.warnings.length ? 'success' : worked ? 'warning' : 'failed', items_processed: saved.snapshots + saved.campaigns + saved.posts,\n  error_message: fetched.warnings.length ? fetched.warnings.join(' | ').slice(0, 1500) : null,\n  summary: worked\n    ? `Updated ${plural(fetched.connected, 'social account')}, ${plural(saved.campaigns, 'ad campaign')} and ${plural(saved.posts, 'published post')}${fetched.warnings.length ? `, with ${plural(fetched.warnings.length, 'problem')}` : ''}.`\n    : 'No numbers were updated because no social account could be read.' } }];"
+      }
+    },
+    {
+      "id": "orbitMetrics0002-16",
+      "name": "Write Run Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2440,
+        -200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_runs (project_id, workflow_name, trigger_type, status, items_processed, error_message, summary, started_at, finished_at)\nVALUES ($1::uuid, '02-social-and-ads-metrics-sync.json', $2::text, $3::text, $4::int, $5::text, $6::text, $7::timestamptz, NOW())\nRETURNING id, status, summary;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id ?? null, $json.trigger_type, $json.status, $json.items_processed ?? 0, $json.error_message ?? null, $json.summary, $json.started_at ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitMetrics0002-17",
+      "name": "On Unexpected Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "orbitMetrics0002-18",
+      "name": "Describe Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// An unexpected error stopped the run. This branch writes the one \"failed\" row for it.\nconst e = $input.first().json;\nconst run = e.execution || e.trigger || {};\nconst message = String(run.error?.message || 'Unknown error').slice(0, 900);\nconst step = run.lastNodeExecuted ? ` at step \"${run.lastNodeExecuted}\"` : '';\nconst established = run.executionContext?.establishedAt;\nreturn [{ json: {\n  project_id: null,\n  trigger_type: run.mode === 'trigger' ? 'schedule_cron' : 'webhook_post',\n  status: 'failed',\n  items_processed: 0,\n  error_message: message,\n  summary: `The run stopped${step}: ${message}`.slice(0, 500),\n  started_at: established ? new Date(established).toISOString() : new Date().toISOString(),\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [
+          {
+            "node": "Start Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Run (POST)": {
+      "main": [
+        [
+          {
+            "node": "Has Service Token?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Service Token?": {
+      "main": [
+        [
+          {
+            "node": "Accept Run (202)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept Run (202)": {
+      "main": [
+        [
+          {
+            "node": "Start Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Run": {
+      "main": [
+        [
+          {
+            "node": "Read Pause Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Pause Switch": {
+      "main": [
+        [
+          {
+            "node": "Is It Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is It Active?": {
+      "main": [
+        [
+          {
+            "node": "Is Demo Mode?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Demo Mode?": {
+      "main": [
+        [
+          {
+            "node": "Save Demo Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load Projects And Campaigns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Projects And Campaigns": {
+      "main": [
+        [
+          {
+            "node": "Read Social Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Social Accounts": {
+      "main": [
+        [
+          {
+            "node": "Save Real Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Real Metrics": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Demo Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Unexpected Error": {
+      "main": [
+        [
+          {
+            "node": "Describe Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe Error": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Run": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

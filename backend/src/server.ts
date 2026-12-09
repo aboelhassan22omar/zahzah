@@ -1,0 +1,117 @@
+import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ensureOwner } from './auth/owner.js';
+import { hasServiceToken, hasValidSession, isSameOriginRequest } from './auth/session.js';
+import { config } from './config/env.js';
+import { migrateWithRetry } from './db/migrate.js';
+import { closePool, isDatabaseUp } from './db/pool.js';
+import { serveMedia } from './media/staticMedia.js';
+import { renderMissingAssets, whenRendersFinish } from './repo/media.js';
+import { authRoutes } from './routes/authRoutes.js';
+import { HttpError, matchRoute, readJsonBody, sendError, sendJson, type Route } from './routes/http.js';
+import { handleTikTokCallback, integrationRoutes, TIKTOK_CALLBACK_PATH } from './routes/integrationRoutes.js';
+import { serviceRoutes } from './routes/serviceRoutes.js';
+import { stateRoutes } from './routes/stateRoutes.js';
+import { checkFfmpegAvailable } from './video/videoBuilderService.js';
+
+const privateRoutes: Route[] = [...stateRoutes, ...serviceRoutes, ...integrationRoutes];
+
+async function healthPayload() {
+  return {
+    status: 'ok',
+    service: '@growth-command/services',
+    demoMode: config.demoMode,
+    aiDemoMode: config.aiDemoMode,
+    database: (await isDatabaseUp()) ? 'up' : 'down',
+    port: config.port,
+    ffmpegAvailable: checkFfmpegAvailable(),
+    models: { claude: config.claudeModel, geminiImage: config.geminiImageModel },
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/** Session cookie (dashboard) or service token (n8n). */
+async function authorize(req: IncomingMessage, method: string): Promise<void> {
+  if (hasServiceToken(req)) return;
+  if (!(await hasValidSession(req))) throw new HttpError(401, 'Please log in first.', { ar: 'سجّل الدخول الأول.' });
+  if (method !== 'GET' && !isSameOriginRequest(req)) {
+    throw new HttpError(403, 'Cross-origin requests are not allowed.', { ar: 'الطلب ده مش مسموح.' });
+  }
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const method = req.method?.toUpperCase() ?? 'GET';
+  const urlPath = (req.url ?? '/').split('?')[0];
+
+  if (method === 'GET' && urlPath === '/health') {
+    sendJson(res, 200, await healthPayload());
+    return;
+  }
+  if (await serveMedia(req, res, urlPath)) return;
+  if (method === 'GET' && urlPath === TIKTOK_CALLBACK_PATH) {
+    await handleTikTokCallback(req, res);
+    return;
+  }
+
+  const isPublic = urlPath.startsWith('/api/auth/');
+  // Unknown /api paths also answer 401, so the API cannot be explored without a login.
+  if (!isPublic && urlPath.startsWith('/api/')) await authorize(req, method);
+
+  const match = matchRoute(isPublic ? authRoutes : privateRoutes, method, urlPath);
+  if (!match) throw new HttpError(404, 'This address does not exist.', { ar: 'الصفحة دي مش موجودة.' });
+  if (match === 'method-mismatch') throw new HttpError(404, `${method} is not supported on this address.`);
+
+  const body = method === 'GET' ? {} : await readJsonBody(req);
+  sendJson(res, 200, await match.route.handler({ req, res, params: match.params, body }));
+}
+
+export function createServicesServer(): Server {
+  return http.createServer((req, res) => {
+    handle(req, res).catch((err) => sendError(res, err));
+  });
+}
+
+async function start(): Promise<void> {
+  await migrateWithRetry();
+  await ensureOwner();
+  // In the background: posts waiting for their picture or video get it.
+  renderMissingAssets()
+    .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))
+    .catch((err) => console.error('[media] could not list missing images:', err));
+  if (!config.serviceToken) console.warn('[auth] SERVICE_TOKEN is not set: n8n cannot call this backend.');
+
+  const server = createServicesServer();
+  server.listen(config.port, () => {
+    console.log(
+      `[services] listening on http://localhost:${config.port} (demoMode=${config.demoMode}, aiDemoMode=${config.aiDemoMode})`
+    );
+  });
+
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[services] ${signal}: finishing open requests...`);
+    // Docker kills the container after 10 s.
+    setTimeout(() => process.exit(0), 8_000).unref();
+    server.close(async () => {
+      await whenRendersFinish();
+      await closePool();
+      process.exit(0);
+    });
+    server.closeIdleConnections();
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
+}
+
+const isEntrypoint =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  start().catch((err) => {
+    console.error('[services] could not start:', err);
+    process.exit(1);
+  });
+}

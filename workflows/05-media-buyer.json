@@ -1,0 +1,419 @@
+{
+  "id": "orbitBuyer000005",
+  "name": "ORBIT 05 - Media Buyer",
+  "active": false,
+  "nodes": [
+    {
+      "id": "orbitBuyer000005-01",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -320
+      ],
+      "parameters": {
+        "content": "## 05 - Media buyer\nRuns at 09:00 and 18:00 Cairo, from the dashboard, and right after the owner approves a change.\n\n1. Asks the backend to read every running ad (`POST /api/media-buyer/run`). The rules are in `frontend/src/views/ads/mediaBuyer.ts`: what one customer may cost, +20% for cheap ads, -30% or stop for expensive ones, never past the monthly budget, one change per ad every 3 days.\n2. Takes the approved budget changes and stops (`GET /api/media-buyer/queue`) and makes them on Meta: campaign budget, or the ad sets' budgets in the same proportions.\n3. Reports each result back. A refused change is marked failed with Meta's reason.\n\nDEMO_MODE: the backend makes the changes in the dashboard only; nothing is sent to Meta.",
+        "width": 620,
+        "height": 300,
+        "color": 4
+      }
+    },
+    {
+      "id": "orbitBuyer000005-02",
+      "name": "Every Day 09:00 and 18:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9,18 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "orbitBuyer000005-03",
+      "name": "Manual Run (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "webhookId": "orbit-post-orbit-run-buyer",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "orbit-run-buyer",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitBuyer000005-04",
+      "name": "Has Service Token?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-3",
+              "leftValue": "={{ Boolean($env.SERVICE_TOKEN) && $json.headers['x-service-token'] === $env.SERVICE_TOKEN }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitBuyer000005-05",
+      "name": "Accept Run (202)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, accepted: true, workflow: 'wf-05' }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "orbitBuyer000005-06",
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        380
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: 'Unauthorized', message: 'A valid X-Service-Token header is required.' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "orbitBuyer000005-07",
+      "name": "Start Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Stamps the real start time. Everything after this reads it from here.\nconst fromSchedule = $input.first().json.timestamp !== undefined;\nreturn [{ json: { trigger_type: fromSchedule ? 'schedule_cron' : 'manual', started_at: new Date().toISOString() } }];"
+      }
+    },
+    {
+      "id": "orbitBuyer000005-08",
+      "name": "Read Pause Switch",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COALESCE((SELECT is_active FROM workflow_settings WHERE id = 'wf-05'), TRUE) AS is_active;",
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitBuyer000005-09",
+      "name": "Is It Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-8",
+              "leftValue": "={{ $json.is_active }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitBuyer000005-10",
+      "name": "Plan And Apply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// The media buyer: asks the backend for today's plan, then makes the approved changes on Meta.\n// The rules live in the backend (shared with the dashboard); this node only talks to Facebook.\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst BACKEND = $env.SERVICES_BASE_URL || 'http://backend:4000';\nconst service = { 'X-Service-Token': $env.SERVICE_TOKEN || '' };\nconst backend = async (method, path, body) => {\n  const res = await http({ method, url: `${BACKEND}${path}`, headers: service, ...(body ? { body } : {}) });\n  if (!res.ok) throw new Error(`Backend ${method} ${path} failed (HTTP ${res.status}): ${res.body?.message || 'no details'}`);\n  return res.body;\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst auth = { Authorization: `Bearer ${$env.META_SYSTEM_USER_TOKEN || ''}` };\nconst meta = async (method, path, body) => {\n  const res = await http({ method, url: `${GRAPH}/${path}`, headers: auth, ...(method === 'GET' ? { qs: body } : { body }) });\n  if (!res.ok || res.body?.error) throw new Error(res.body?.error?.error_user_msg || res.body?.error?.message || `Meta answered HTTP ${res.status}`);\n  return res.body;\n};\n\nconst run = await backend('POST', '/api/media-buyer/run', { projectId: 'all' });\nconst created = (run.createdActionIds || []).length;\nconst queue = await backend('GET', '/api/media-buyer/queue');\nconst results = [];\n// Demo mode: the backend made the approved changes itself, nothing goes to Meta.\nif (!queue.demoMode) {\n  for (const a of queue.actions || []) {\n    let error = null;\n    try {\n      if (a.platform === 'tiktok') throw new Error('TikTok ads are not connected yet: change it in TikTok Ads Manager');\n      const id = String(a.external_campaign_id || '').trim();\n      if (!/^\\d{5,}$/.test(id)) throw new Error('This ad has no Facebook campaign id: fill it in, then approve again');\n      if (!$env.META_SYSTEM_USER_TOKEN) throw new Error('META_SYSTEM_USER_TOKEN is empty');\n      if (a.kind === 'pause') {\n        await meta('POST', id, { status: 'PAUSED' });\n      } else {\n        // Meta budgets are in the account's smallest unit: piasters for EGP.\n        const target = Math.round(Number(a.proposed_daily_egp) * 100);\n        const campaign = await meta('GET', id, { fields: 'daily_budget,lifetime_budget' });\n        if (campaign.daily_budget) {\n          await meta('POST', id, { daily_budget: target });\n        } else if (campaign.lifetime_budget) {\n          throw new Error('This campaign has a total budget, not a daily one: change it in Ads Manager');\n        } else {\n          // Budget sits on the ad sets: share the new total in the same proportions.\n          const sets = ((await meta('GET', `${id}/adsets`, { fields: 'id,daily_budget,effective_status', limit: 50 })).data || [])\n            .filter((s) => s.daily_budget && s.effective_status === 'ACTIVE');\n          const total = sets.reduce((n, s) => n + Number(s.daily_budget), 0);\n          if (!total) throw new Error('No running ad set with a daily budget was found');\n          for (const s of sets) await meta('POST', s.id, { daily_budget: Math.max(100, Math.round((Number(s.daily_budget) / total) * target)) });\n        }\n      }\n    } catch (e) {\n      error = String(e.message || e).slice(0, 280);\n    }\n    await backend('POST', `/api/media-buyer/actions/${a.id}/result`, error ? { ok: false, error } : { ok: true });\n    results.push({ id: a.id, title: a.title, ok: !error, error });\n  }\n}\nreturn [{ json: { created, demo: queue.demoMode, applied: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok) } }];"
+      }
+    },
+    {
+      "id": "orbitBuyer000005-11",
+      "name": "Summarize Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const start = $('Start Run').first().json;\nconst plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;\nconst base = { ...start, project_id: null, error_message: null };\nif ($('Read Pause Switch').first().json.is_active === false) {\n  return [{ json: { ...base, status: 'warning', items_processed: 0, summary: 'Skipped: this automation is paused in the dashboard.' } }];\n}\nconst r = $('Plan And Apply').first().json;\nconst made = r.demo ? 'Demo: approved changes were made in the dashboard only, nothing was sent to Meta.' : `${plural(r.applied, 'change')} made on Meta.`;\nreturn [{ json: { ...base,\n  status: r.failed.length ? (r.applied ? 'warning' : 'failed') : r.demo ? 'demo' : 'success',\n  items_processed: r.created + r.applied,\n  error_message: r.failed.length ? r.failed.map((f) => `${f.title}: ${f.error}`).join(' | ').slice(0, 1500) : null,\n  summary: `Read the ads: ${plural(r.created, 'new suggestion')}. ${made}${r.failed.length ? ` ${plural(r.failed.length, 'change')} could not be made.` : ''}` } }];"
+      }
+    },
+    {
+      "id": "orbitBuyer000005-12",
+      "name": "Write Run Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1780,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_runs (project_id, workflow_name, trigger_type, status, items_processed, error_message, summary, started_at, finished_at)\nVALUES ($1::uuid, '05-media-buyer.json', $2::text, $3::text, $4::int, $5::text, $6::text, $7::timestamptz, NOW())\nRETURNING id, status, summary;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id ?? null, $json.trigger_type, $json.status, $json.items_processed ?? 0, $json.error_message ?? null, $json.summary, $json.started_at ] }}"
+        }
+      }
+    },
+    {
+      "id": "orbitBuyer000005-13",
+      "name": "On Unexpected Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "orbitBuyer000005-14",
+      "name": "Describe Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// An unexpected error stopped the run. This branch writes the one \"failed\" row for it.\nconst e = $input.first().json;\nconst run = e.execution || e.trigger || {};\nconst message = String(run.error?.message || 'Unknown error').slice(0, 900);\nconst step = run.lastNodeExecuted ? ` at step \"${run.lastNodeExecuted}\"` : '';\nconst established = run.executionContext?.establishedAt;\nreturn [{ json: {\n  project_id: null,\n  trigger_type: run.mode === 'trigger' ? 'schedule_cron' : 'webhook_post',\n  status: 'failed',\n  items_processed: 0,\n  error_message: message,\n  summary: `The run stopped${step}: ${message}`.slice(0, 500),\n  started_at: established ? new Date(established).toISOString() : new Date().toISOString(),\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Every Day 09:00 and 18:00": {
+      "main": [
+        [
+          {
+            "node": "Start Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Run (POST)": {
+      "main": [
+        [
+          {
+            "node": "Has Service Token?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Service Token?": {
+      "main": [
+        [
+          {
+            "node": "Accept Run (202)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept Run (202)": {
+      "main": [
+        [
+          {
+            "node": "Start Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Run": {
+      "main": [
+        [
+          {
+            "node": "Read Pause Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Pause Switch": {
+      "main": [
+        [
+          {
+            "node": "Is It Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is It Active?": {
+      "main": [
+        [
+          {
+            "node": "Plan And Apply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan And Apply": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Run": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Unexpected Error": {
+      "main": [
+        [
+          {
+            "node": "Describe Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe Error": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

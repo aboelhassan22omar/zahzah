@@ -1,0 +1,390 @@
+-- ==============================================================================
+-- Autonomous Multi-Project Growth Engine & Private Marketing Command Center
+-- PostgreSQL 16+ Idempotent Schema (compatible with Docker Postgres & Supabase)
+-- ==============================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- 1. Owner Profile (single-owner private command center)
+CREATE TABLE IF NOT EXISTS owner_profile (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    phone TEXT,
+    preferred_locale TEXT NOT NULL DEFAULT 'ar',
+    bootstrap_email TEXT, -- last OWNER_EMAIL applied from .env (see backend/src/auth/owner.ts)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Projects (Pocket Pager, Nile Roast Coffee, and future ventures)
+CREATE TABLE IF NOT EXISTS projects (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id UUID NOT NULL REFERENCES owner_profile(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    industry TEXT NOT NULL,
+    country TEXT NOT NULL DEFAULT 'Egypt',
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    brand_color TEXT NOT NULL DEFAULT '#0EA5E9',
+    whatsapp_number TEXT,
+    deal_alert_phone TEXT,
+    escalation_phone TEXT,
+    typing_delay_min_sec INT NOT NULL DEFAULT 4,
+    typing_delay_max_sec INT NOT NULL DEFAULT 11,
+    daily_posts_target INT NOT NULL DEFAULT 2,
+    daily_videos_target INT NOT NULL DEFAULT 1,
+    avg_deal_value_egp NUMERIC(12, 2) NOT NULL DEFAULT 1500.00,
+    public_price_summary TEXT,
+    brand_voice_rules TEXT,
+    weekly_digest_phone TEXT,
+    auto_learned_best_hook TEXT,
+    fb_page_id TEXT,
+    fb_page_url TEXT,
+    ig_account_id TEXT,
+    ig_profile_url TEXT,
+    tiktok_handle TEXT,
+    tiktok_profile_url TEXT,
+    posting_cadence_per_day INT NOT NULL DEFAULT 3 CHECK (posting_cadence_per_day BETWEEN 1 AND 5),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'archived')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. Daily Analytics Snapshots (per project, platform, day)
+CREATE TABLE IF NOT EXISTS daily_analytics_snapshots (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'tiktok')),
+    snapshot_date DATE NOT NULL,
+    views INT NOT NULL DEFAULT 0,
+    reach INT NOT NULL DEFAULT 0,
+    followers INT NOT NULL DEFAULT 0,
+    followers_delta INT NOT NULL DEFAULT 0,
+    engagement INT NOT NULL DEFAULT 0,
+    clicks INT NOT NULL DEFAULT 0,
+    whatsapp_clicks INT NOT NULL DEFAULT 0,
+    spend_egp NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    UNIQUE (project_id, platform, snapshot_date)
+);
+
+-- 4. Content Posts (organic + boosted AI-generated and scheduled posts)
+CREATE TABLE IF NOT EXISTS content_posts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'tiktok')),
+    media_type TEXT NOT NULL CHECK (media_type IN ('image', 'short_video', 'carousel')),
+    title TEXT NOT NULL,
+    caption TEXT NOT NULL,
+    hashtags TEXT[] NOT NULL DEFAULT '{}',
+    cta_text TEXT,
+    asset_url TEXT,
+    platform_url TEXT,
+    generator_stack TEXT,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'scheduled', 'published', 'failed')),
+    approval_status TEXT NOT NULL DEFAULT 'pending_review' CHECK (approval_status IN ('pending_review', 'approved', 'regenerating', 'rejected', 'regenerated')),
+    revision_note TEXT,
+    visual_headline TEXT,
+    visual_style TEXT,
+    video_duration_sec INT,
+    video_scenes TEXT[],
+    copy_version INT NOT NULL DEFAULT 1, -- bumped on regeneration so a late render cannot overwrite a newer one
+    is_boosted BOOLEAN NOT NULL DEFAULT FALSE,
+    scheduled_for TIMESTAMPTZ,
+    published_at TIMESTAMPTZ,
+    views INT NOT NULL DEFAULT 0,
+    reach INT NOT NULL DEFAULT 0,
+    likes INT NOT NULL DEFAULT 0,
+    comments INT NOT NULL DEFAULT 0,
+    shares INT NOT NULL DEFAULT 0,
+    saves INT NOT NULL DEFAULT 0,
+    clicks INT NOT NULL DEFAULT 0,
+    external_post_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 5. Paid Ad Campaigns (Meta boosted posts + Click-to-WhatsApp + TikTok)
+CREATE TABLE IF NOT EXISTS paid_ad_campaigns (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'tiktok')),
+    campaign_name TEXT NOT NULL,
+    post_id UUID NULL REFERENCES content_posts(id) ON DELETE SET NULL,
+    objective TEXT NOT NULL CHECK (objective IN ('whatsapp_leads', 'reach', 'engagement', 'traffic')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'completed')),
+    is_boosted_post BOOLEAN NOT NULL DEFAULT FALSE,
+    start_date DATE NOT NULL,
+    end_date DATE NULL,
+    daily_budget_egp NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    total_spend_egp NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    impressions INT NOT NULL DEFAULT 0,
+    reach INT NOT NULL DEFAULT 0,
+    clicks INT NOT NULL DEFAULT 0,
+    whatsapp_leads INT NOT NULL DEFAULT 0,
+    performance_notes TEXT,
+    external_campaign_id TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. WhatsApp Leads (Click-to-WhatsApp + deterministic menu + Claude AI replies)
+CREATE TABLE IF NOT EXISTS whatsapp_leads (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    ad_campaign_id UUID NULL REFERENCES paid_ad_campaigns(id) ON DELETE SET NULL,
+    customer_name TEXT,
+    phone TEXT NOT NULL,
+    source_ad_name TEXT,
+    menu_selection TEXT NOT NULL CHECK (menu_selection IN ('1', '2', '3', 'free_text')),
+    last_message TEXT,
+    ai_reply_summary TEXT,
+    handled_by TEXT NOT NULL DEFAULT 'menu_bot' CHECK (handled_by IN ('menu_bot', 'claude_ai', 'owner_manual')),
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'qualified', 'demo_booked', 'won', 'lost')),
+    needs_human BOOLEAN NOT NULL DEFAULT FALSE,
+    human_reason TEXT,
+    deal_ready BOOLEAN NOT NULL DEFAULT FALSE,
+    deal_alert_sent_to TEXT,
+    business_type TEXT,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 7. Automation Runs (n8n workflow execution audit log)
+CREATE TABLE IF NOT EXISTS automation_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NULL REFERENCES projects(id) ON DELETE SET NULL,
+    workflow_name TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('success', 'warning', 'failed', 'demo')),
+    items_processed INT NOT NULL DEFAULT 0,
+    summary TEXT, -- one plain sentence shown on the dashboard
+    error_message TEXT,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ
+);
+
+-- 8. Owner Notification Center (content buffer, regenerations, human handoffs, deals)
+CREATE TABLE IF NOT EXISTS notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NULL REFERENCES projects(id) ON DELETE CASCADE,
+    type TEXT NOT NULL CHECK (type IN ('content_regenerated', 'human_handoff', 'deal_closed', 'buffer_ready')),
+    title TEXT NOT NULL,
+    title_ar TEXT,
+    message TEXT NOT NULL,
+    message_ar TEXT,
+    target_tab TEXT, -- dashboard tab to open; NULL = derived from type
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 9. Competitor Intelligence & Gap Analysis
+CREATE TABLE IF NOT EXISTS competitors (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    name_ar TEXT,
+    platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'tiktok', 'website')),
+    profile_url TEXT,
+    their_strengths TEXT NOT NULL,
+    our_advantage TEXT NOT NULL,
+    recommended_upgrades TEXT NOT NULL,
+    top_viral_video_title TEXT,
+    top_viral_views INT NOT NULL DEFAULT 0,
+    profile JSONB NOT NULL DEFAULT '{}'::jsonb, -- rich CompetitorProfile fields (bilingual lists, viral video, upgrades)
+    analyzed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 10. Weekly Executive Reports & Voice Digests
+CREATE TABLE IF NOT EXISTS weekly_reports (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    week_start DATE NOT NULL,
+    week_end DATE NOT NULL,
+    summary_en TEXT NOT NULL,
+    summary_ar TEXT NOT NULL,
+    voice_script_ar TEXT,
+    top_video_title TEXT,
+    auto_learned_hook TEXT,
+    competitor_summary TEXT,
+    total_views INT NOT NULL DEFAULT 0,
+    total_leads INT NOT NULL DEFAULT 0,
+    total_spend_egp NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    sent_to_phone TEXT,
+    sent_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 11. Workflow Settings (dashboard pause switch, read by every n8n workflow first)
+CREATE TABLE IF NOT EXISTS workflow_settings (
+    id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL UNIQUE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO workflow_settings (id, filename) VALUES
+    ('wf-01', '01-daily-content-autopost.json'),
+    ('wf-02', '02-social-and-ads-metrics-sync.json'),
+    ('wf-03', '03-whatsapp-24-7-autoresponder.json'),
+    ('wf-04', '04-comment-to-dm-and-weekly-digest.json'),
+    ('wf-05', '05-media-buyer.json')
+ON CONFLICT (id) DO NOTHING;
+
+-- 12. One-time data steps that already ran (demo seed). Never edit by hand.
+CREATE TABLE IF NOT EXISTS data_migrations (
+    id TEXT PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 13. Connected accounts whose tokens expire (TikTok). Tokens are AES-GCM encrypted by the backend.
+CREATE TABLE IF NOT EXISTS integration_tokens (
+    provider TEXT PRIMARY KEY CHECK (provider IN ('tiktok')),
+    access_token TEXT NOT NULL,
+    refresh_token TEXT,
+    expires_at TIMESTAMPTZ,
+    refresh_expires_at TIMESTAMPTZ,
+    account_id TEXT,
+    account_name TEXT,
+    scope TEXT,
+    seed_fingerprint TEXT, -- which TIKTOK_REFRESH_TOKEN from .env started it, if any
+    last_error TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 15. WhatsApp conversations: what each customer wrote and what we answered, so the reply bot
+--     continues the conversation instead of starting over with every message.
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    phone TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS whatsapp_messages_thread ON whatsapp_messages (project_id, phone, created_at DESC);
+
+-- 14. Media buyer: the ad changes it suggests, and what happened to each one.
+CREATE TABLE IF NOT EXISTS media_buyer_actions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    campaign_id UUID NULL REFERENCES paid_ad_campaigns(id) ON DELETE CASCADE,
+    post_id UUID NULL REFERENCES content_posts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('scale_up', 'scale_down', 'pause', 'boost_post', 'new_creative')),
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'applied', 'dismissed', 'failed')),
+    action_key TEXT NOT NULL, -- 'ad:<campaign id>' or 'post:<post id>': one open action per ad or post
+    title TEXT NOT NULL, -- Arabic
+    reason TEXT NOT NULL, -- Arabic
+    current_daily_egp NUMERIC(12, 2),
+    proposed_daily_egp NUMERIC(12, 2),
+    automatic BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at TIMESTAMPTZ,
+    applied_at TIMESTAMPTZ,
+    error TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS media_buyer_actions_one_open
+    ON media_buyer_actions (project_id, action_key) WHERE status IN ('proposed', 'approved');
+CREATE INDEX IF NOT EXISTS media_buyer_actions_recent ON media_buyer_actions (created_at DESC);
+
+-- ==============================================================================
+-- Idempotent Column Upgrades (safe when applying schema.sql to existing DBs)
+-- ==============================================================================
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS deal_alert_phone TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS escalation_phone TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS typing_delay_min_sec INT NOT NULL DEFAULT 4;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS typing_delay_max_sec INT NOT NULL DEFAULT 11;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS daily_posts_target INT NOT NULL DEFAULT 2;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS daily_videos_target INT NOT NULL DEFAULT 1;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS avg_deal_value_egp NUMERIC(12, 2) NOT NULL DEFAULT 1500.00;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS public_price_summary TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS brand_voice_rules TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS weekly_digest_phone TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS auto_learned_best_hook TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS fb_page_url TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS ig_profile_url TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS tiktok_profile_url TEXT;
+-- What the reply bot may say about the product: one fact per line, written by the owner.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS sales_facts TEXT;
+-- Brand kit: one fixed look for every post and video of the project.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS brand_accent TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS brand_style TEXT NOT NULL DEFAULT 'deep'
+    CHECK (brand_style IN ('flood', 'deep', 'paper'));
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS media_buyer_mode TEXT NOT NULL DEFAULT 'suggest'
+    CHECK (media_buyer_mode IN ('off', 'suggest', 'auto'));
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS ad_monthly_budget_egp NUMERIC(12, 2) NOT NULL DEFAULT 0
+    CHECK (ad_monthly_budget_egp >= 0);
+
+ALTER TABLE owner_profile ADD COLUMN IF NOT EXISTS bootstrap_email TEXT;
+
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS hashtags TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS saves INT NOT NULL DEFAULT 0;
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'pending_review';
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS revision_note TEXT;
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS platform_url TEXT;
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS visual_headline TEXT;
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS visual_style TEXT;
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS video_duration_sec INT;
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS video_scenes TEXT[];
+ALTER TABLE content_posts ADD COLUMN IF NOT EXISTS copy_version INT NOT NULL DEFAULT 1;
+
+-- Databases created before the approval workflow have no CHECK here; older ones lack 'regenerating'.
+ALTER TABLE content_posts DROP CONSTRAINT IF EXISTS content_posts_approval_status_check;
+ALTER TABLE content_posts ADD CONSTRAINT content_posts_approval_status_check
+    CHECK (approval_status IN ('pending_review', 'approved', 'regenerating', 'rejected', 'regenerated'));
+
+ALTER TABLE whatsapp_leads ADD COLUMN IF NOT EXISTS needs_human BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE whatsapp_leads ADD COLUMN IF NOT EXISTS human_reason TEXT;
+ALTER TABLE whatsapp_leads ADD COLUMN IF NOT EXISTS deal_ready BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE whatsapp_leads ADD COLUMN IF NOT EXISTS deal_alert_sent_to TEXT;
+
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target_tab TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS name_ar TEXT;
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS profile JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE automation_runs ADD COLUMN IF NOT EXISTS summary TEXT;
+-- workflow_name is the JSON filename; early rows were stored without the extension.
+UPDATE automation_runs SET workflow_name = workflow_name || '.json'
+    WHERE workflow_name ~ '^0[1-4]-' AND workflow_name NOT LIKE '%.json';
+
+-- ==============================================================================
+-- Indexes for Dashboard & Automation Queries
+-- ==============================================================================
+CREATE INDEX IF NOT EXISTS idx_daily_snapshots_project_date
+    ON daily_analytics_snapshots (project_id, snapshot_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_content_posts_project_status
+    ON content_posts (project_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_content_posts_project_approval
+    ON content_posts (project_id, approval_status, scheduled_for);
+
+CREATE INDEX IF NOT EXISTS idx_content_posts_project_created
+    ON content_posts (project_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_paid_campaigns_project_status
+    ON paid_ad_campaigns (project_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_whatsapp_leads_project_status
+    ON whatsapp_leads (project_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_whatsapp_leads_project_alerts
+    ON whatsapp_leads (project_id, needs_human, deal_ready);
+
+CREATE INDEX IF NOT EXISTS idx_whatsapp_leads_project_created
+    ON whatsapp_leads (project_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_automation_runs_project_status
+    ON automation_runs (project_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_automation_runs_workflow_started
+    ON automation_runs (workflow_name, started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_project_read_created
+    ON notifications (project_id, is_read, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_competitors_project_analyzed
+    ON competitors (project_id, analyzed_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_weekly_reports_project_week
+    ON weekly_reports (project_id, week_end DESC);

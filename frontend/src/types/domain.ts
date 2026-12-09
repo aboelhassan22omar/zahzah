@@ -1,0 +1,377 @@
+export type Platform = 'facebook' | 'instagram' | 'tiktok';
+export type PlatformFilter = 'all' | Platform;
+export type Locale = 'en' | 'ar';
+export type NavTab =
+  | 'overview'
+  | 'paid-ads'
+  | 'whatsapp-leads'
+  | 'content-monitor'
+  | 'growth-intel'
+  | 'automations';
+
+export interface OwnerProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  phone: string;
+  preferredLocale: Locale;
+  updatedAt: string;
+}
+
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  nameAr: string;
+  industry: string;
+  country: string;
+  currency: 'EGP';
+  brandColor: string;
+  whatsappNumber: string;
+  dealAlertPhone: string;
+  escalationPhone: string;
+  typingDelayMinSec: number;
+  typingDelayMaxSec: number;
+  dailyPostsTarget: number;
+  dailyVideosTarget: number;
+  avgDealValueEgp?: number;
+  publicPriceSummary?: string;
+  brandVoiceRules?: string;
+  weeklyDigestPhone?: string;
+  autoLearnedBestHook?: string;
+  fbPageId: string;
+  fbPageUrl?: string;
+  igAccountId: string;
+  igProfileUrl?: string;
+  tiktokHandle: string;
+  tiktokProfileUrl?: string;
+  postingCadencePerDay: 2 | 3;
+  status: 'active' | 'paused';
+  createdAt: string;
+  /** What the WhatsApp bot may say about the product, one fact per line. */
+  salesFacts?: string;
+  /** Brand kit: every post and video of the project is drawn from these. */
+  brandAccent?: string;
+  brandStyle?: BrandStyle;
+  /** Media buyer: 'off', 'suggest' (the owner approves each change) or 'auto'. */
+  mediaBuyerMode?: MediaBuyerMode;
+  /** Most the ads may spend in one calendar month. 0 = no limit set. */
+  adMonthlyBudgetEgp?: number;
+}
+
+/** Background of every post and video: the brand colour itself, dark, or light. */
+export type BrandStyle = 'flood' | 'deep' | 'paper';
+export type MediaBuyerMode = 'off' | 'suggest' | 'auto';
+export type BuyerActionKind = 'scale_up' | 'scale_down' | 'pause' | 'boost_post' | 'new_creative';
+export type BuyerActionStatus = 'proposed' | 'approved' | 'applied' | 'dismissed' | 'failed';
+
+/** One change the media buyer wants to make (table `media_buyer_actions`). Texts are Arabic. */
+export interface MediaBuyerAction {
+  id: string;
+  projectId: string;
+  campaignId: string | null;
+  postId: string | null;
+  kind: BuyerActionKind;
+  status: BuyerActionStatus;
+  title: string;
+  reason: string;
+  currentDailyEgp: number | null;
+  proposedDailyEgp: number | null;
+  /** The buyer may do it alone in 'auto' mode. Boosts and new pictures always need the owner. */
+  automatic: boolean;
+  createdAt: string;
+  decidedAt: string | null;
+  appliedAt: string | null;
+  error: string | null;
+}
+
+export interface DailyAnalyticsSnapshot {
+  id: string;
+  projectId: string;
+  platform: Platform;
+  snapshotDate: string; // YYYY-MM-DD
+  views: number;
+  reach: number;
+  followers: number;
+  followersDelta: number;
+  engagement: number;
+  clicks: number;
+  whatsappClicks: number;
+  spendEgp: number;
+}
+
+export type AdObjective = 'whatsapp_leads' | 'reach' | 'engagement' | 'traffic';
+export type AdStatus = 'active' | 'paused' | 'completed';
+
+export interface PaidAdCampaign {
+  id: string;
+  projectId: string;
+  platform: Platform;
+  campaignName: string;
+  objective: AdObjective;
+  status: AdStatus;
+  isBoostedPost: boolean;
+  startDate: string;
+  endDate: string | null;
+  dailyBudgetEgp: number;
+  totalSpendEgp: number;
+  impressions: number;
+  reach: number;
+  clicks: number;
+  whatsappLeads: number;
+  performanceNotes: string;
+  updatedAt: string;
+}
+
+export type MenuSelection = '1' | '2' | '3' | 'free_text';
+export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'demo_booked' | 'won' | 'lost';
+
+export interface WhatsAppLead {
+  id: string;
+  projectId: string;
+  adCampaignId: string | null;
+  customerName: string;
+  phone: string;
+  sourceAdName: string;
+  menuSelection: MenuSelection;
+  lastMessage: string;
+  aiReplySummary: string;
+  handledBy: 'deterministic_bot' | 'claude_ai';
+  status: LeadStatus;
+  needsHuman?: boolean;
+  humanReason?: string;
+  dealReady?: boolean;
+  dealAlertSentTo?: string;
+  createdAt: string; // ISO timestamp
+}
+
+export type MediaType = 'image' | 'short_video';
+export type PostStatus = 'published' | 'scheduled' | 'draft';
+export type ApprovalStatus = 'pending_review' | 'approved' | 'regenerating';
+
+export interface ContentPost {
+  id: string;
+  projectId: string;
+  platform: Platform;
+  mediaType: MediaType;
+  title: string;
+  caption: string;
+  hashtags: string[];
+  ctaText: string;
+  generatorStack: 'Claude + Gemini' | 'Claude + FFmpeg';
+  status: PostStatus;
+  approvalStatus: ApprovalStatus;
+  isBoosted: boolean;
+  scheduledFor: string; // ISO timestamp
+  publishedAt: string | null;
+  views: number;
+  reach: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  engagement: number;
+  clicks: number;
+  /** Real rendered asset (image or MP4). Absent until media has been generated. */
+  assetUrl?: string;
+  visualHeadline?: string;
+  visualStyle?: string;
+  videoDurationSec?: number;
+  videoScenes?: string[];
+  platformUrl?: string;
+  revisionNote?: string;
+}
+
+export type NotificationType = 'content_regenerated' | 'human_handoff' | 'deal_closed' | 'buffer_ready';
+
+export interface AppNotification {
+  id: string;
+  projectId: string;
+  type: NotificationType;
+  title: string;
+  titleAr: string;
+  message: string;
+  messageAr: string;
+  read: boolean;
+  createdAt: string;
+  targetTab: NavTab;
+}
+
+export type WorkflowStatus = 'active' | 'paused';
+
+export interface AutomationWorkflow {
+  id: string;
+  filename: string;
+  name: string;
+  nameAr: string;
+  description: string;
+  descriptionAr: string;
+  triggerType: 'cron' | 'webhook';
+  scheduleLabel: string;
+  scheduleLabelAr: string;
+  status: WorkflowStatus;
+  lastRunAt: string;
+  successRate: number;
+  avgDurationMs: number;
+}
+
+export interface WorkflowRun {
+  id: string;
+  workflowId: string;
+  workflowFilename: string;
+  projectName: string;
+  status: 'success' | 'warning' | 'failed';
+  startedAt: string;
+  durationMs: number;
+  summary: string;
+}
+
+export type ComparisonPreset = 'wow' | '14d' | '30d' | 'custom';
+
+export interface DateRange {
+  from: string; // YYYY-MM-DD
+  to: string; // YYYY-MM-DD
+}
+
+export interface DateRangeComparison {
+  preset: ComparisonPreset;
+  periodA: DateRange;
+  periodB: DateRange;
+}
+
+export interface CompetitorViralVideo {
+  title: string;
+  titleAr: string;
+  platform: Platform;
+  views: number;
+  whyItWentViral: string;
+  whyItWentViralAr: string;
+}
+
+export interface CompetitorProfile {
+  id: string;
+  projectId: string;
+  name: string;
+  nameAr: string;
+  category: string;
+  categoryAr: string;
+  platform: Platform;
+  handleOrUrl: string;
+  whatTheyHave: string[];
+  whatTheyHaveAr: string[];
+  whatWeHave: string[];
+  whatWeHaveAr: string[];
+  topViralVideo: CompetitorViralVideo;
+  aiUpgradeRecommendations: {
+    area: 'product' | 'content';
+    title: string;
+    titleAr: string;
+    detail: string;
+    detailAr: string;
+  }[];
+  analyzedAt: string;
+}
+
+export interface NewCompetitorInput {
+  projectId: string;
+  name: string;
+  platform: Platform;
+  handleOrUrl: string;
+  notes?: string;
+}
+
+/** A stored Friday digest (table `weekly_reports`). */
+export interface WeeklyReport {
+  id: string;
+  projectId: string;
+  weekStart: string; // YYYY-MM-DD
+  weekEnd: string; // YYYY-MM-DD
+  summaryEn: string;
+  summaryAr: string;
+  voiceScriptAr: string;
+  topVideoTitle: string;
+  autoLearnedHook: string;
+  competitorSummary: string;
+  totalViews: number;
+  totalLeads: number;
+  totalSpendEgp: number;
+  sentToPhone: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+export interface DemoStoreState {
+  isAuthenticated: boolean;
+  owner: OwnerProfile;
+  projects: Project[];
+  activeProjectId: string; // 'all' or project.id
+  snapshots: DailyAnalyticsSnapshot[];
+  campaigns: PaidAdCampaign[];
+  leads: WhatsAppLead[];
+  posts: ContentPost[];
+  workflows: AutomationWorkflow[];
+  workflowRuns: WorkflowRun[];
+  notifications: AppNotification[];
+  competitors: CompetitorProfile[];
+  weeklyReports: WeeklyReport[];
+  buyerActions: MediaBuyerAction[];
+  rollingBufferDaysReady: Record<string, number>;
+}
+
+/** What GET /api/bootstrap (and every mutation) returns. */
+export type BootstrapState = Omit<DemoStoreState, 'isAuthenticated' | 'activeProjectId'>;
+
+export interface NewProjectInput {
+  name: string;
+  nameAr: string;
+  industry: string;
+  whatsappNumber: string;
+  dealAlertPhone?: string;
+  escalationPhone?: string;
+  typingDelayMinSec?: number;
+  typingDelayMaxSec?: number;
+  dailyPostsTarget?: number;
+  dailyVideosTarget?: number;
+  avgDealValueEgp?: number;
+  publicPriceSummary?: string;
+  brandVoiceRules?: string;
+  weeklyDigestPhone?: string;
+  autoLearnedBestHook?: string;
+  fbPageId: string;
+  igAccountId: string;
+  tiktokHandle: string;
+  postingCadencePerDay: 2 | 3;
+  brandColor: string;
+}
+
+export type ProjectChannelsPatch = Pick<
+  Project,
+  | 'whatsappNumber'
+  | 'fbPageId'
+  | 'fbPageUrl'
+  | 'igAccountId'
+  | 'igProfileUrl'
+  | 'tiktokHandle'
+  | 'tiktokProfileUrl'
+  | 'postingCadencePerDay'
+> &
+  Partial<
+    Pick<
+      Project,
+      | 'dealAlertPhone'
+      | 'escalationPhone'
+      | 'typingDelayMinSec'
+      | 'typingDelayMaxSec'
+      | 'dailyPostsTarget'
+      | 'dailyVideosTarget'
+      | 'avgDealValueEgp'
+      | 'publicPriceSummary'
+      | 'brandVoiceRules'
+      | 'weeklyDigestPhone'
+      | 'autoLearnedBestHook'
+      | 'brandColor'
+      | 'brandAccent'
+      | 'brandStyle'
+      | 'salesFacts'
+    >
+  >;

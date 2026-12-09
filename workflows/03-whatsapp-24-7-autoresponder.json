@@ -1,0 +1,583 @@
+{
+  "id": "orbitWhatsapp003",
+  "name": "ORBIT 03 - WhatsApp 24-7 Autoresponder",
+  "active": false,
+  "nodes": [
+    {
+      "id": "orbitWhatsapp003-01",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -340
+      ],
+      "parameters": {
+        "content": "## 03 - WhatsApp assistant\n`GET /webhook/whatsapp` answers Meta's handshake. `POST /webhook/whatsapp` answers Meta with 200 at once and then does the work.\n\nEvery message goes to the backend, which answers 1 / 2 / 3 and greetings without any AI. The reply waits a human typing time, then it is sent and the lead is saved. If the customer needs a person or confirms a deal, the project's own alert phone gets a WhatsApp message and the dashboard gets a notification.\n\nDEMO_MODE: everything runs except the WhatsApp sends.",
+        "width": 700,
+        "height": 280,
+        "color": 4
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-02",
+      "name": "Meta Verify (GET)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "orbit-get-whatsapp"
+    },
+    {
+      "id": "orbitWhatsapp003-03",
+      "name": "Check Verify Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Meta's handshake: echo hub.challenge only when the verify token matches.\nconst q = $input.first().json.query || {};\nconst expected = $env.WHATSAPP_VERIFY_TOKEN || '';\nconst valid = expected !== '' && q['hub.mode'] === 'subscribe' && q['hub.verify_token'] === expected;\nreturn [{ json: { valid, challenge: valid ? String(q['hub.challenge'] || '') : '' } }];"
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-04",
+      "name": "Is Token Right?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-3",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-05",
+      "name": "Return Challenge (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        -80
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.challenge }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-06",
+      "name": "Refuse (403)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        80
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-07",
+      "name": "Incoming Message (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        320
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "orbit-post-whatsapp"
+    },
+    {
+      "id": "orbitWhatsapp003-08",
+      "name": "Read Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Turns one delivery into one item per customer message. Returns nothing for delivery\n// receipts, reactions and deliveries with a wrong signature, which ends the run quietly.\n// Meta signs every delivery (X-Hub-Signature-256). Checked whenever META_APP_SECRET is set.\n// The Code node has no crypto module, so this is plain SHA-256 / HMAC.\nconst sha256 = (bytes) => {\n  const K = [], H = [];\n  const frac = (x) => ((x - Math.floor(x)) * 4294967296) | 0;\n  for (let n = 2; K.length < 64; n++) {\n    let prime = true;\n    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }\n    if (prime) { if (H.length < 8) H.push(frac(Math.sqrt(n))); K.push(frac(Math.cbrt(n))); }\n  }\n  const length = bytes.length;\n  const data = new Uint8Array(((length + 8) >> 6) * 64 + 64);\n  data.set(bytes); data[length] = 0x80;\n  const view = new DataView(data.buffer);\n  view.setUint32(data.length - 8, Math.floor(length / 536870912));\n  view.setUint32(data.length - 4, (length << 3) >>> 0);\n  const rotr = (x, n) => (x >>> n) | (x << (32 - n));\n  for (let block = 0; block < data.length; block += 64) {\n    const w = new Int32Array(64);\n    for (let i = 0; i < 64; i++) {\n      if (i < 16) { w[i] = view.getInt32(block + i * 4); continue; }\n      const a = w[i - 15], b = w[i - 2];\n      w[i] = w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10));\n    }\n    const s = H.slice();\n    for (let i = 0; i < 64; i++) {\n      const t1 = (s[7] + (rotr(s[4], 6) ^ rotr(s[4], 11) ^ rotr(s[4], 25)) + ((s[4] & s[5]) ^ (~s[4] & s[6])) + K[i] + w[i]) | 0;\n      const t2 = ((rotr(s[0], 2) ^ rotr(s[0], 13) ^ rotr(s[0], 22)) + ((s[0] & s[1]) ^ (s[0] & s[2]) ^ (s[1] & s[2]))) | 0;\n      s.unshift((t1 + t2) | 0); s.pop(); s[4] = (s[4] + t1) | 0;\n    }\n    for (let i = 0; i < 8; i++) H[i] = (H[i] + s[i]) | 0;\n  }\n  const out = new Uint8Array(32);\n  const outView = new DataView(out.buffer);\n  H.forEach((h, i) => outView.setInt32(i * 4, h));\n  return out;\n};\nconst hmacHex = (secret, body) => {\n  let key = new TextEncoder().encode(secret);\n  if (key.length > 64) key = sha256(key);\n  const pad = (x) => { const p = new Uint8Array(64).fill(x); key.forEach((b, i) => { p[i] ^= b; }); return p; };\n  const join = (a, b) => { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };\n  return [...sha256(join(pad(0x5c), sha256(join(pad(0x36), body))))].map((b) => b.toString(16).padStart(2, '0')).join('');\n};\nconst isGenuine = async () => {\n  if (!$env.META_APP_SECRET) return true;\n  const body = new Uint8Array(await this.helpers.getBinaryDataBuffer(0, 'data'));\n  const expected = `sha256=${hmacHex($env.META_APP_SECRET, body)}`;\n  const given = String($input.first().json.headers['x-hub-signature-256'] || '');\n  let difference = expected.length ^ given.length;\n  for (let i = 0; i < expected.length; i++) difference |= expected.charCodeAt(i) ^ (given.charCodeAt(i) || 0);\n  return difference === 0;\n};\nconst started_at = new Date().toISOString();\nif (!(await isGenuine())) return [];\n// Postgres cannot store NUL characters.\nconst body = JSON.parse(JSON.stringify($input.first().json.body || {}).replace(/\\\\u0000/g, ''));\nconst demo = $env.DEMO_MODE !== 'false';\nconst items = [];\n\nconst textOf = (m) => String(\n  m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title\n  ?? m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? '').trim();\n\nfor (const entry of body.entry || []) for (const change of entry.changes || []) {\n  const value = change.value || {};\n  for (const message of value.messages || []) { // value.statuses (sent / delivered / read) is ignored\n    if (['reaction', 'system', 'unsupported', 'ephemeral'].includes(message.type) || !message.from) continue;\n    const contact = (value.contacts || []).find((c) => c.wa_id === message.from) || value.contacts?.[0];\n    items.push({\n      started_at, message_id: String(message.id), message_type: message.type || 'text',\n      from: String(message.from).replace(/\\D/g, ''), customer_name: contact?.profile?.name || '',\n      text: textOf(message),\n      source_ad_name: message.referral ? String(message.referral.headline || message.referral.source_id || 'Click-to-WhatsApp ad') : '',\n      phone_number_id: String(value.metadata?.phone_number_id || ''),\n      business_phone: String(value.metadata?.display_phone_number || '').replace(/\\D/g, ''),\n      project_slug: '',\n    });\n  }\n}\n// Short form for local tests, demo mode only: { \"from\", \"name\", \"text\", \"project_slug\" }\nif (demo && !body.entry && body.from && body.text) {\n  items.push({\n    started_at, message_id: String(body.message_id || `test-${Date.now()}-${Math.random()}`), message_type: 'text',\n    from: String(body.from).replace(/\\D/g, ''), customer_name: String(body.name || ''), text: String(body.text).trim(),\n    source_ad_name: String(body.source_ad_name || ''), phone_number_id: '', business_phone: '', project_slug: String(body.project_slug || ''),\n  });\n}\nreturn items.map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-09",
+      "name": "Skip Repeated Deliveries",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        440,
+        320
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.message_id }}",
+        "options": {
+          "scope": "node",
+          "historySize": 10000
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-10",
+      "name": "Find Project",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT m.*, COALESCE((SELECT is_active FROM workflow_settings WHERE id = 'wf-03'), TRUE) AS is_active,\n  p.id AS project_id, p.slug, p.name AS project_name, p.name_ar, p.public_price_summary, p.brand_voice_rules,\n  p.deal_alert_phone, p.escalation_phone, p.typing_delay_min_sec, p.typing_delay_max_sec\nFROM jsonb_to_record($1::jsonb) AS m(started_at text, message_id text, message_type text, \"from\" text, customer_name text, text text, source_ad_name text, phone_number_id text, business_phone text, project_slug text)\nLEFT JOIN LATERAL (\n  -- The number the customer wrote to decides the project. The number in .env belongs to the first project.\n  SELECT * FROM projects\n  WHERE status = 'active' AND (slug = m.project_slug\n    OR (m.business_phone <> '' AND regexp_replace(whatsapp_number, '[^0-9]', '', 'g') = m.business_phone)\n    OR (m.project_slug = '' AND m.phone_number_id IN ('', $2::text)))\n  ORDER BY (slug = m.project_slug) DESC, (m.business_phone <> '' AND regexp_replace(COALESCE(whatsapp_number, ''), '[^0-9]', '', 'g') = m.business_phone) DESC, created_at\n  LIMIT 1\n) p ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json), $env.WHATSAPP_PHONE_NUMBER_ID || '' ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-11",
+      "name": "Is It Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-10",
+              "leftValue": "={{ $json.is_active }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-12",
+      "name": "Save Incoming Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        220
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Saved before the typing delay, so two quick messages from a new customer never create two leads.\nWITH known AS (\n  SELECT id, needs_human, deal_ready, updated_at FROM whatsapp_leads\n  WHERE project_id = $1::uuid AND regexp_replace(phone, '[^0-9]', '', 'g') = $2::text\n  ORDER BY created_at DESC LIMIT 1\n), changed AS (\n  UPDATE whatsapp_leads l SET last_message = $4::text, customer_name = COALESCE(NULLIF($3::text, ''), l.customer_name),\n    source_ad_name = COALESCE(l.source_ad_name, NULLIF($5::text, '')), updated_at = NOW()\n  FROM known WHERE l.id = known.id RETURNING l.id\n), created AS (\n  INSERT INTO whatsapp_leads (project_id, customer_name, phone, source_ad_name, menu_selection, last_message, status)\n  SELECT $1::uuid, NULLIF($3::text, ''), '+' || $2::text, NULLIF($5::text, ''), 'free_text', $4::text, 'new'\n  WHERE $1::uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM known) RETURNING id\n)\nSELECT COALESCE((SELECT id FROM changed), (SELECT id FROM created)) AS lead_id,\n  COALESCE((SELECT needs_human AND updated_at > NOW() - INTERVAL '60 minutes' FROM known), FALSE) AS recently_flagged_human,\n  COALESCE((SELECT deal_ready AND updated_at > NOW() - INTERVAL '60 minutes' FROM known), FALSE) AS recently_flagged_deal;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id, $json.from, $json.customer_name, $json.text || '[' + $json.message_type + ']', $json.source_ad_name ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-13",
+      "name": "Draft Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Gets the reply for every message from the backend, which answers 1 / 2 / 3 and greetings without any LLM\n// and takes prices only from projects.public_price_summary.\n// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\nconst contexts = $('Find Project').all().map((i) => i.json);\nconst leads = $input.all().map((i) => i.json);\nconst out = [];\nfor (let i = 0; i < contexts.length; i++) {\n  const c = contexts[i];\n  const lead = leads[i] || {};\n  const row = { ...c, lead_id: lead.lead_id ?? null, recently_flagged_human: lead.recently_flagged_human === true, recently_flagged_deal: lead.recently_flagged_deal === true,\n    reply_text: null, menu_selection: 'free_text', handled_by: 'menu_bot', lead_status: 'contacted', reply_summary: null,\n    needs_human: false, human_reason: null, deal_ready: false, delay: 0, problem: null };\n  out.push(row);\n  if (!c.project_id) { row.problem = 'No project uses this WhatsApp number'; continue; }\n  const min = Number(c.typing_delay_min_sec) || 4;\n  const max = Math.max(min, Number(c.typing_delay_max_sec) || 11);\n  if (!c.text) {\n    Object.assign(row, { needs_human: true, human_reason: 'العميل بعت رسالة (صوت أو صورة أو ملف) البوت مش بيقدر يقراها', delay: min,\n      reply_text: 'وصلتنا رسالتك وشكراً لتواصلك معانا. حد من الفريق هيراجعها ويرد عليك، ولو تحب رد أسرع اكتبلنا سؤالك هنا.', reply_summary: 'بعت رسالة مش مكتوبة، ورديناله إن حد من الفريق هيراجعها.' });\n  } else {\n    try {\n      const a = must('The reply service', await http({\n        method: 'POST', url: `${$env.SERVICES_BASE_URL || 'http://backend:4000'}/api/whatsapp/reply`, timeout: 90000,\n        headers: { 'X-Service-Token': $env.SERVICE_TOKEN || '' },\n        body: { projectId: c.project_id, projectSlug: c.slug, projectName: c.project_name, fromPhone: `+${c.from}`, customerName: c.customer_name || undefined,\n          messageText: c.text, sourceAdName: c.source_ad_name || undefined, languageHint: /[؀-ۿ]/.test(c.text) ? 'ar' : undefined,\n          publicPriceSummary: c.public_price_summary || undefined, brandVoiceRules: c.brand_voice_rules || undefined,\n          dealAlertPhone: c.deal_alert_phone || undefined, escalationPhone: c.escalation_phone || undefined, typingDelayMinSec: min, typingDelayMaxSec: max },\n      }));\n      if (!a.replyText) throw new Error('The reply service returned an empty reply');\n      Object.assign(row, { reply_text: a.replyText, menu_selection: a.menuSelection || 'free_text', handled_by: a.handledBy || 'claude_ai', lead_status: a.suggestedLeadStatus || 'contacted',\n        reply_summary: a.replySummary || null, needs_human: a.needsHuman === true, human_reason: a.humanReason || null, deal_ready: a.dealReady === true,\n        delay: Math.min(max, Math.max(min, Number(a.suggestedTypingDelaySec) || min)) });\n    } catch (error) {\n      // The customer still gets an answer and the owner is told.\n      Object.assign(row, { problem: error.message.slice(0, 300), needs_human: true, human_reason: 'الرد التلقائي كان واقف ساعتها', delay: min,\n        reply_text: 'شكراً لتواصلك معانا. رسالتك وصلت وحد من الفريق هيرد عليك في أقرب وقت.', reply_summary: 'الرد التلقائي كان واقف، فبعتناله إن رسالته وصلت.' });\n    }\n  }\n  if ($env.DEMO_MODE === 'false' && c.phone_number_id) {\n    // Marks the message as read and shows \"typing...\" until the reply (25 seconds at most).\n    await http({ method: 'POST', url: `${GRAPH}/${c.phone_number_id}/messages`, headers: metaAuth($env.WHATSAPP_ACCESS_TOKEN),\n      body: { messaging_product: 'whatsapp', status: 'read', message_id: c.message_id, typing_indicator: { type: 'text' } } }).catch(() => null);\n  }\n}\n// One delivery almost always holds one message. If it holds more, they share the longest delay.\nconst delay = Math.max(0, ...out.map((r) => r.delay));\nreturn out.map((json) => ({ json: { ...json, delay } }));"
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-14",
+      "name": "Human Typing Delay",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        220
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ $json.delay }}",
+        "unit": "seconds"
+      },
+      "webhookId": "orbit-wait-typing"
+    },
+    {
+      "id": "orbitWhatsapp003-15",
+      "name": "Send Reply And Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Sends the reply, then the owner alert. In demo mode both are only simulated.\n// Shared helper (same block in every node that calls an API).\nconst http = async (options) => {\n  const res = await this.helpers.httpRequest({ json: true, timeout: 60000, ...options, returnFullResponse: true, ignoreHttpStatusErrors: true });\n  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: res.body ?? {} };\n};\nconst must = (label, res) => {\n  const apiError = res.body?.error;\n  const tiktokFailed = apiError && typeof apiError === 'object' && 'log_id' in apiError && apiError.code !== 'ok';\n  if (res.ok && !tiktokFailed) return res.body;\n  const text = typeof apiError === 'string' ? (res.body.message || apiError) : (apiError?.message || apiError?.code || 'no details');\n  throw new Error(`${label} failed (HTTP ${res.status}): ${text}`);\n};\nconst GRAPH = `https://graph.facebook.com/${$env.META_GRAPH_VERSION || 'v26.0'}`;\nconst metaAuth = (token) => ({ Authorization: `Bearer ${token || $env.META_SYSTEM_USER_TOKEN || ''}` });\nconst realId = (value) => (/^\\d{5,}$/.test(String(value || '')) ? String(value) : null);\nconst sendWhatsApp = async (from, to, message) => must('Sending the WhatsApp message', await http({\n  method: 'POST', url: `${GRAPH}/${from}/messages`, headers: metaAuth($env.WHATSAPP_ACCESS_TOKEN),\n  body: { messaging_product: 'whatsapp', recipient_type: 'individual', to: String(to).replace(/\\D/g, ''), ...message },\n}));\nconst asText = (body) => ({ type: 'text', text: { preview_url: false, body: String(body).slice(0, 4096) } });\n// Free text only reaches a phone that wrote to this number in the last 24 hours.\n// With WHATSAPP_ALERT_TEMPLATE (an approved template with one body variable) owner messages always arrive.\nconst asAlert = (body) => ($env.WHATSAPP_ALERT_TEMPLATE\n  ? { type: 'template', template: { name: $env.WHATSAPP_ALERT_TEMPLATE, language: { code: $env.WHATSAPP_ALERT_TEMPLATE_LANG || 'ar' },\n      components: [{ type: 'body', parameters: [{ type: 'text', text: String(body).replace(/\\s+/g, ' ').slice(0, 1000) }] }] } }\n  : asText(body));\nconst demo = $env.DEMO_MODE !== 'false';\nconst out = [];\nfor (const { json: r } of $('Draft Reply').all()) {\n  const row = { ...r, sent: false, alert_kind: null, alert_phone: null, alert_sent: false };\n  out.push(row);\n  if (!r.project_id) continue;\n  const from = r.phone_number_id || $env.WHATSAPP_PHONE_NUMBER_ID || '';\n  try {\n    if (!demo) await sendWhatsApp(from, r.from, asText(r.reply_text));\n    row.sent = true;\n  } catch (error) {\n    Object.assign(row, { problem: error.message.slice(0, 300), needs_human: true, human_reason: 'The automatic reply could not be delivered' });\n  }\n  // One alert per open case: nothing new while the same conversation is already flagged (last 60 minutes).\n  if (row.needs_human && !r.recently_flagged_human) row.alert_kind = 'human_handoff';\n  else if (row.deal_ready && !r.recently_flagged_deal) row.alert_kind = 'deal_closed';\n  if (!row.alert_kind) continue;\n\n  const who = `${r.customer_name || 'عميل'} (+${r.from})`;\n  const handoff = row.alert_kind === 'human_handoff';\n  row.alert_phone = (handoff ? r.escalation_phone : r.deal_alert_phone) || $env.OWNER_PHONE || null;\n  const text = handoff\n    ? `ORBIT: عميل محتاج رد منك في ${r.name_ar || r.project_name}\\n${who}\\nالرسالة: ${r.text || r.message_type}\\nhttps://wa.me/${r.from}`\n    : `ORBIT: عميل أكد الاتفاق في ${r.name_ar || r.project_name}\\n${who}\\nالرسالة: ${r.text}\\nhttps://wa.me/${r.from}`;\n  if (!row.alert_phone) { row.problem = row.problem || 'No alert phone is set for this project'; continue; }\n  try {\n    if (!demo) await sendWhatsApp(from, row.alert_phone, asAlert(text));\n    row.alert_sent = true;\n  } catch (error) {\n    row.problem = `Owner alert: ${error.message}`.slice(0, 300);\n  }\n}\nreturn out.map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-16",
+      "name": "Save Conversation",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1980,
+        220
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH lead AS (\n  UPDATE whatsapp_leads SET menu_selection = $2::text, handled_by = $3::text, ai_reply_summary = COALESCE($4::text, ai_reply_summary),\n    status = CASE WHEN status IN ('won', 'lost') THEN status\n      WHEN array_position(ARRAY['new', 'contacted', 'qualified', 'demo_booked'], $5::text) > array_position(ARRAY['new', 'contacted', 'qualified', 'demo_booked'], status) THEN $5::text\n      ELSE status END,\n    needs_human = needs_human OR $6::boolean, human_reason = COALESCE($7::text, human_reason),\n    deal_ready = deal_ready OR $8::boolean, deal_alert_sent_to = COALESCE($9::text, deal_alert_sent_to), updated_at = NOW()\n  WHERE id = $1::uuid RETURNING id\n), note AS (\n  INSERT INTO notifications (project_id, type, title, title_ar, message, message_ar, target_tab)\n  SELECT $10::uuid, $11::text,\n    CASE $11::text WHEN 'deal_closed' THEN 'Deal confirmed: ' ELSE 'A customer needs you: ' END || $12::text,\n    CASE $11::text WHEN 'deal_closed' THEN 'عميل أكد الاتفاق: ' ELSE 'عميل محتاج رد منك: ' END || $12::text,\n    $13::text || ' (' || $14::text || '): ' || $15::text,\n    $13::text || ' (' || $14::text || '): ' || $15::text, 'whatsapp-leads'\n  WHERE $11::text IS NOT NULL\n)\nSELECT $1::uuid AS lead_id, $11::text AS alert_kind;",
+        "options": {
+          "queryReplacement": "={{ [ $json.lead_id, $json.menu_selection, $json.handled_by, $json.reply_summary, $json.lead_status, $json.needs_human, $json.human_reason, $json.deal_ready, $json.alert_kind === 'deal_closed' && $json.alert_sent ? $json.alert_phone : null, $json.project_id, $json.alert_kind, $json.project_name, $json.customer_name || 'Customer', '+' + $json.from, $json.text || $json.message_type ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-17",
+      "name": "Summarize Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const demo = $env.DEMO_MODE !== 'false';\nconst first = $('Find Project').first().json;\nconst base = { trigger_type: 'webhook_post', started_at: first.started_at, project_id: first.project_id, error_message: null };\nif (first.is_active === false) {\n  return [{ json: { ...base, status: 'warning', items_processed: 0,\n    summary: `Not answered: the WhatsApp assistant is paused. ${first.customer_name || 'A customer'} (+${first.from}) wrote to ${first.project_name || 'an unknown number'}.` } }];\n}\nconst rows = $('Send Reply And Alert').all().map((i) => i.json);\nconst sent = rows.filter((r) => r.sent).length;\nconst problems = rows.filter((r) => r.problem).map((r) => r.problem);\nconst alerts = rows.filter((r) => r.alert_sent);\nconst r = rows[0];\nconst who = rows.length === 1 ? `${r.customer_name || 'a customer'} (${r.project_name || 'unknown project'})` : `${rows.length} messages`;\nlet summary = sent ? `${demo ? 'Prepared a demo reply to' : 'Answered'} ${who} on WhatsApp` : `Could not answer ${who} on WhatsApp`;\nif (alerts.length) summary += `, and ${demo ? 'simulated an alert to you' : 'alerted you'} because ${alerts[0].alert_kind === 'deal_closed' ? 'the customer confirmed a deal' : 'the customer needs a person'}`;\nreturn [{ json: { ...base, status: problems.length ? (sent ? 'warning' : 'failed') : demo ? 'demo' : 'success', items_processed: sent,\n  error_message: problems.length ? problems.join(' | ').slice(0, 1500) : null, summary: `${summary}.` } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "orbitWhatsapp003-18",
+      "name": "Write Run Log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2420,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automation_runs (project_id, workflow_name, trigger_type, status, items_processed, error_message, summary, started_at, finished_at)\nVALUES ($1::uuid, '03-whatsapp-24-7-autoresponder.json', $2::text, $3::text, $4::int, $5::text, $6::text, $7::timestamptz, NOW())\nRETURNING id, status, summary;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id ?? null, $json.trigger_type, $json.status, $json.items_processed ?? 0, $json.error_message ?? null, $json.summary, $json.started_at ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "orbitGrowthPg001",
+          "name": "Growth Command Postgres"
+        }
+      }
+    },
+    {
+      "id": "orbitWhatsapp003-19",
+      "name": "On Unexpected Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        620
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "orbitWhatsapp003-20",
+      "name": "Describe Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        620
+      ],
+      "parameters": {
+        "jsCode": "// An unexpected error stopped the run. This branch writes the one \"failed\" row for it.\nconst e = $input.first().json;\nconst run = e.execution || e.trigger || {};\nconst message = String(run.error?.message || 'Unknown error').slice(0, 900);\nconst step = run.lastNodeExecuted ? ` at step \"${run.lastNodeExecuted}\"` : '';\nconst established = run.executionContext?.establishedAt;\nreturn [{ json: {\n  project_id: null,\n  trigger_type: run.mode === 'trigger' ? 'schedule_cron' : 'webhook_post',\n  status: 'failed',\n  items_processed: 0,\n  error_message: message,\n  summary: `The run stopped${step}: ${message}`.slice(0, 500),\n  started_at: established ? new Date(established).toISOString() : new Date().toISOString(),\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Meta Verify (GET)": {
+      "main": [
+        [
+          {
+            "node": "Check Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Verify Token": {
+      "main": [
+        [
+          {
+            "node": "Is Token Right?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Token Right?": {
+      "main": [
+        [
+          {
+            "node": "Return Challenge (200)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refuse (403)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incoming Message (POST)": {
+      "main": [
+        [
+          {
+            "node": "Read Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Messages": {
+      "main": [
+        [
+          {
+            "node": "Skip Repeated Deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Repeated Deliveries": {
+      "main": [
+        [
+          {
+            "node": "Find Project",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Project": {
+      "main": [
+        [
+          {
+            "node": "Is It Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is It Active?": {
+      "main": [
+        [
+          {
+            "node": "Save Incoming Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Incoming Message": {
+      "main": [
+        [
+          {
+            "node": "Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Human Typing Delay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Typing Delay": {
+      "main": [
+        [
+          {
+            "node": "Send Reply And Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reply And Alert": {
+      "main": [
+        [
+          {
+            "node": "Save Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Conversation": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Unexpected Error": {
+      "main": [
+        [
+          {
+            "node": "Describe Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe Error": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Run": {
+      "main": [
+        [
+          {
+            "node": "Write Run Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

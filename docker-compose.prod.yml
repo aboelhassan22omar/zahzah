@@ -1,0 +1,124 @@
+# Production: zahzah.aurexis.cc. Deployed to /opt/zahzah by .github/workflows/deploy.yml.
+#
+# Nothing listens on a public port: the host's nginx (deploy/nginx/zahzah.aurexis.cc.conf) is the
+# only way in, over HTTPS. The dashboard and its API go to the frontend container; only the Meta
+# webhooks go to n8n. The n8n editor is reached through an SSH tunnel (deploy/README.md).
+#
+# .env next to this file is written by deploy/scripts/deploy.sh: generated internal secrets
+# (.env.internal, made once and kept) + the owner's secrets from GitHub (.env.app).
+name: zahzah
+
+services:
+  database:
+    image: postgres:16-alpine
+    container_name: zahzah-database
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing}
+      POSTGRES_DB: ${POSTGRES_DB:-growth_command}
+      TZ: Africa/Cairo
+    volumes:
+      - zahzah_postgres:/var/lib/postgresql/data
+    networks: [zahzah-net]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-growth_command}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/aboelhassan22omar/zahzah-backend}:${BACKEND_TAG:-latest}
+    container_name: zahzah-backend
+    restart: unless-stopped
+    depends_on:
+      database: { condition: service_healthy }
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      SERVICES_PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-growth_command}
+      N8N_INTERNAL_URL: http://workflows:5678
+      MEDIA_OUTPUT_DIR: /app/output
+      BRAIN_DIR: /app/brain
+      FFMPEG_PATH: ffmpeg
+      PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://zahzah.aurexis.cc}
+      TZ: Africa/Cairo
+    volumes:
+      - zahzah_media:/app/output
+      # The reply bot's brain files, refreshed by every deploy, editable without a rebuild
+      - ./brain:/app/brain:ro
+    networks: [zahzah-net]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-ghcr.io/aboelhassan22omar/zahzah-frontend}:${FRONTEND_TAG:-latest}
+    container_name: zahzah-frontend
+    restart: unless-stopped
+    depends_on:
+      backend: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-4810}:80"
+    networks: [zahzah-net]
+    mem_limit: 64m
+
+  workflows:
+    image: docker.n8n.io/n8nio/n8n:3.4.1
+    container_name: zahzah-workflows
+    restart: unless-stopped
+    depends_on:
+      database: { condition: service_healthy }
+      backend: { condition: service_healthy }
+    ports:
+      # Webhooks only reach it through the host nginx; the editor through an SSH tunnel.
+      - "127.0.0.1:${N8N_PORT:-4811}:5678"
+    environment:
+      TZ: Africa/Cairo
+      GENERIC_TIMEZONE: Africa/Cairo
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER:-admin}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD:?missing}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?missing}
+      WEBHOOK_URL: https://zahzah.aurexis.cc/
+      N8N_PROXY_HOPS: 1
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      DEMO_MODE: ${DEMO_MODE:-false}
+      SERVICES_BASE_URL: http://backend:4000
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?missing}
+      OWNER_PHONE: ${OWNER_PHONE:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v26.0}
+      PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://zahzah.aurexis.cc}
+      WHATSAPP_ALERT_TEMPLATE: ${WHATSAPP_ALERT_TEMPLATE:-}
+      WHATSAPP_ALERT_TEMPLATE_LANG: ${WHATSAPP_ALERT_TEMPLATE_LANG:-ar}
+      META_SYSTEM_USER_TOKEN: ${META_SYSTEM_USER_TOKEN:-}
+      META_AD_ACCOUNT_ID: ${META_AD_ACCOUNT_ID:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      ORBIT_PG_USER: ${POSTGRES_USER:-postgres}
+      ORBIT_PG_PASSWORD: ${POSTGRES_PASSWORD}
+      ORBIT_PG_DB: ${POSTGRES_DB:-growth_command}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    volumes:
+      - zahzah_n8n:/home/node/.n8n
+      - ./workflows:/home/node/workflows:ro
+    networks: [zahzah-net]
+    mem_limit: 512m
+
+networks:
+  zahzah-net:
+    driver: bridge
+
+volumes:
+  zahzah_postgres:
+  zahzah_media:
+  zahzah_n8n:
