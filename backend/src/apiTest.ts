@@ -861,7 +861,7 @@ test('library: upload a product photo, the bot sends it on request, then delete 
   // Smallest valid JPEG header is enough: the backend checks the signature, not the picture.
   const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
   const upload = (type: string, data: Buffer, query = 'kind=product&label=%D8%AE%D9%85%D8%A7%D8%B1%20%D8%A8%D9%8A%D8%AC') =>
-    fetch(`${base}/api/projects/${pp.id}/library?${query}`, { method: 'POST', headers: { Cookie: cookie, 'Content-Type': type }, body: data });
+    fetch(`${base}/api/projects/${pp.id}/library?${query}`, { method: 'POST', headers: { Cookie: cookie, 'Content-Type': type }, body: new Uint8Array(data) });
 
   // A file that is not what it says is refused, and nothing is left behind.
   assert.equal((await upload('image/jpeg', Buffer.from('<html>not a photo</html>'))).status, 415);
