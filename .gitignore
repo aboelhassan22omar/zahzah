@@ -28,3 +28,6 @@ Thumbs.db
 *.dump
 *.sql.gz
 zahzah-*.sql
+
+# The store website is its own project (started later): never part of this repository
+/محجبات الأميرة/

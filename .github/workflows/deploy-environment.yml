@@ -1,0 +1,122 @@
+name: Deploy production
+
+# Called by the Production pipeline (Stage 3). Same server and the same way in as SuperAgent:
+# root over SSH with the DEPLOY_PASSWORD secret.
+#
+# Environment "Production":
+#   secrets  DEPLOY_PASSWORD (required), PROD_ENV_FILE (required for the first deploy),
+#            LETSENCRYPT_EMAIL (optional), DEPLOY_KNOWN_HOSTS (optional; ssh-keyscan otherwise)
+#   vars     DEPLOY_HOST, DEPLOY_USER, DEPLOY_PORT (optional; defaults below)
+on:
+  workflow_call:
+    inputs:
+      backend_tag: { type: string, required: false, default: "" }
+      frontend_tag: { type: string, required: false, default: "" }
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: Deploy production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: Production
+      url: https://zahzah.aurexis.cc
+    env:
+      SITE: https://zahzah.aurexis.cc
+      DEPLOY_PATH: /opt/zahzah
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST || '13.140.153.131' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'root' }}
+      SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
+      PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
+      LETSENCRYPT_EMAIL: ${{ secrets.LETSENCRYPT_EMAIL }}
+      SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      GHCR_USER: ${{ github.actor }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/zahzah
+      BACKEND_TAG: ${{ inputs.backend_tag }}
+      FRONTEND_TAG: ${{ inputs.frontend_tag }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate the production target
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo '::error::Production deploys only from main'; exit 1; }
+          [ -n "$SSHPASS" ] || { echo '::error::DEPLOY_PASSWORD is missing in the Production environment'; exit 1; }
+          case "$DEPLOY_PORT" in *[!0-9]*|'') echo '::error::DEPLOY_PORT'; exit 1 ;; esac
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9.-]+$ ]] || { echo '::error::DEPLOY_HOST'; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo '::error::DEPLOY_USER'; exit 1; }
+          for tag in "$BACKEND_TAG" "$FRONTEND_TAG"; do
+            [ -z "$tag" ] || [[ "$tag" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad image tag $tag"; exit 1; }
+          done
+
+      - name: Install SSH client and trust the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+          install -m 700 -d ~/.ssh
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" > ~/.ssh/known_hosts
+          fi
+          test -s ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
+          printf 'Host *\n  ControlMaster auto\n  ControlPath ~/.ssh/cm-%%C\n  ControlPersist 30m\n  ServerAliveInterval 30\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Copy compose, deploy scripts, n8n workflows and the bot brain
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote() { sshpass -e ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "$@"; }
+          remote "mkdir -p '$DEPLOY_PATH'"
+          tar czf - docker-compose.prod.yml deploy workflows brain \
+            | remote "cd '$DEPLOY_PATH' && rm -rf deploy workflows brain && tar xzf -"
+
+      - name: Bootstrap the settings (first deploy only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote() { sshpass -e ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "$@"; }
+          # Kept on the server after that: change it there (deploy/README.md), like SuperAgent's .env.
+          if ! remote "test -s '$DEPLOY_PATH/.env.app'"; then
+            [ -n "$PROD_ENV_FILE" ] || { echo '::error::PROD_ENV_FILE is missing (first deploy)'; exit 1; }
+            printf '%s\n' "$PROD_ENV_FILE" | remote "umask 077; cat > '$DEPLOY_PATH/.env.app'"
+            echo "Settings written from PROD_ENV_FILE."
+          fi
+          printf '%s' "$LETSENCRYPT_EMAIL" | remote "umask 077; cat > '$DEPLOY_PATH/.letsencrypt-email'"
+
+      - name: Release, and restore the previous images on failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote() { sshpass -e ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "$@"; }
+          printf '%s' "$GHCR_TOKEN" | remote "docker login ghcr.io -u '$GHCR_USER' --password-stdin" >/dev/null
+          status=0
+          remote "REGISTRY_PREFIX='$IMAGE_PREFIX' BACKEND_TAG='$BACKEND_TAG' FRONTEND_TAG='$FRONTEND_TAG' bash '$DEPLOY_PATH/deploy/scripts/deploy.sh'" </dev/null || status=$?
+          remote 'docker logout ghcr.io' >/dev/null || true
+          exit "$status"
+
+      - name: Verify public routing outside the server
+        shell: bash
+        run: |
+          for path in / /api/auth/me /robots.txt; do
+            code=""
+            for attempt in $(seq 1 12); do
+              code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE$path" || true)"
+              [ "$code" = "200" ] && break
+              sleep 5
+            done
+            echo "$path -> $code"
+            [ "$code" = "200" ] || { echo "::error::$SITE$path answered $code"; exit 1; }
+          done
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE/webhook/orbit-run-content" || true)"
+          [ "$code" = "404" ] || { echo "::error::internal n8n paths must not be public (got $code)"; exit 1; }
+          echo "Live at $SITE ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"

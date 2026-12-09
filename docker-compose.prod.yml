@@ -5,7 +5,7 @@
 # webhooks go to n8n. The n8n editor is reached through an SSH tunnel (deploy/README.md).
 #
 # .env next to this file is written by deploy/scripts/deploy.sh: generated internal secrets
-# (.env.internal, made once and kept) + the owner's secrets from GitHub (.env.app).
+# (.env.internal, made once and kept) + the owner's settings (.env.app, bootstrapped from PROD_ENV_FILE).
 name: zahzah
 
 services:
@@ -29,7 +29,7 @@ services:
       retries: 20
 
   backend:
-    image: ${BACKEND_IMAGE:-ghcr.io/aboelhassan22omar/zahzah-backend}:${BACKEND_TAG:-latest}
+    image: ${BACKEND_IMAGE:-ghcr.io/aboelhassan22omar/zahzah/backend}:${BACKEND_TAG:-latest}
     container_name: zahzah-backend
     restart: unless-stopped
     depends_on:
@@ -59,7 +59,7 @@ services:
       start_period: 20s
 
   frontend:
-    image: ${FRONTEND_IMAGE:-ghcr.io/aboelhassan22omar/zahzah-frontend}:${FRONTEND_TAG:-latest}
+    image: ${FRONTEND_IMAGE:-ghcr.io/aboelhassan22omar/zahzah/frontend}:${FRONTEND_TAG:-latest}
     container_name: zahzah-frontend
     restart: unless-stopped
     depends_on:

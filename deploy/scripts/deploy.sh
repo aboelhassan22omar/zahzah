@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Production deploy, run on the server by .github/workflows/deploy.yml (from /opt/zahzah).
 #
-#   BACKEND_TAG / FRONTEND_TAG   image tags to run (the commit SHA)
+#   BACKEND_TAG / FRONTEND_TAG   image tags to run (the commit SHA); empty = keep the running one
 #
 # Settings:
 #   .env.internal  made once here and kept forever: database, session, service and n8n secrets.
@@ -13,9 +13,9 @@
 set -Eeuo pipefail
 
 APP_DIR="${APP_DIR:-/opt/zahzah}"
-REGISTRY_PREFIX="${REGISTRY_PREFIX:-ghcr.io/aboelhassan22omar}"
-BACKEND_TAG="${BACKEND_TAG:?BACKEND_TAG is required}"
-FRONTEND_TAG="${FRONTEND_TAG:?FRONTEND_TAG is required}"
+REGISTRY_PREFIX="${REGISTRY_PREFIX:-ghcr.io/aboelhassan22omar/zahzah}"
+BACKEND_TAG="${BACKEND_TAG:-}"
+FRONTEND_TAG="${FRONTEND_TAG:-}"
 cd "$APP_DIR"
 umask 077
 
@@ -39,32 +39,42 @@ if [ ! -f .env.internal ]; then
 fi
 
 # 2. The owner's settings.
-[ -f .env.app ] || fail ".env.app is missing: set the APP_ENV secret in GitHub (deploy/README.md)."
-owner_password="$(grep -E '^OWNER_PASSWORD=' .env.app | tail -1 | cut -d= -f2- || true)"
-[ "${#owner_password}" -ge 12 ] || fail "OWNER_PASSWORD in APP_ENV must be at least 12 characters."
+[ -s .env.app ] || fail ".env.app is missing: set the PROD_ENV_FILE secret for the first deploy (deploy/README.md)."
+grep -qE '^OWNER_PASSWORD=.+' .env.app || fail "OWNER_PASSWORD is missing in .env.app."
 {
-  # The owner's file may not override these.
-  grep -vE '^(POSTGRES_|SESSION_SECRET|SERVICE_TOKEN|N8N_BASIC_AUTH|N8N_ENCRYPTION_KEY|DATABASE_URL|DEMO_MODE|VITE_DEMO_MODE)=' .env.app || true
+  # The owner's file may not override these. It may be a copy of a laptop .env, so its local
+  # addresses, ports and paths are dropped too and the production values are written instead.
+  grep -vE '^(POSTGRES_|SESSION_SECRET|SERVICE_TOKEN|N8N_|DATABASE_URL|DEMO_MODE|VITE_DEMO_MODE|AI_DEMO_MODE|PUBLIC_MEDIA_BASE_URL|TIKTOK_REDIRECT_URI|SERVICES_|MEDIA_OUTPUT_DIR|FFMPEG_PATH|DASHBOARD_PORT|S3_PUBLIC_BASE_URL)=' .env.app || true
   echo
   cat .env.internal
   echo "DEMO_MODE=false"
+  echo "AI_DEMO_MODE=false"
+  echo "PUBLIC_MEDIA_BASE_URL=https://zahzah.aurexis.cc"
+  echo "TIKTOK_REDIRECT_URI=https://zahzah.aurexis.cc/api/integrations/tiktok/callback"
 } > .env
 chmod 600 .env .env.internal .env.app
 
-# 3. Images.
+# 3. Images: only the changed ones move; the others keep the version already running.
 touch .env.deploy
 cp .env.deploy .env.deploy.prev
+current() { grep -E "^$1=" .env.deploy.prev | tail -1 | cut -d= -f2- || true; }
+BACKEND_TAG="${BACKEND_TAG:-$(current BACKEND_TAG)}"
+FRONTEND_TAG="${FRONTEND_TAG:-$(current FRONTEND_TAG)}"
+[ -n "$BACKEND_TAG" ] && [ -n "$FRONTEND_TAG" ] || fail "the first deploy needs both images (run the pipeline with deploy_all)."
 {
-  echo "BACKEND_IMAGE=$REGISTRY_PREFIX/zahzah-backend"
+  echo "BACKEND_IMAGE=$REGISTRY_PREFIX/backend"
   echo "BACKEND_TAG=$BACKEND_TAG"
-  echo "FRONTEND_IMAGE=$REGISTRY_PREFIX/zahzah-frontend"
+  echo "FRONTEND_IMAGE=$REGISTRY_PREFIX/frontend"
   echo "FRONTEND_TAG=$FRONTEND_TAG"
 } > .env.deploy
 compose() { docker compose --env-file .env --env-file .env.deploy -f docker-compose.prod.yml "$@"; }
 
 compose config -q
-log "pulling backend $BACKEND_TAG and frontend $FRONTEND_TAG"
-compose pull backend frontend
+log "backend $BACKEND_TAG, frontend $FRONTEND_TAG"
+for service in backend frontend; do
+  image="$(compose config --images | grep "/$service:" | head -1)"
+  docker image inspect "$image" >/dev/null 2>&1 || compose pull "$service"
+done
 
 wait_healthy() {
   local status=""

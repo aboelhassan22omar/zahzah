@@ -1,18 +1,88 @@
 name: CI
 
-# Every pull request, and stage 1 of the production pipeline.
+# Every pull request, by hand, and Stage 1 of the Production pipeline.
 on:
   pull_request:
+    branches: [main]
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older CI run. Pipeline runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  checks:
-    name: Typecheck and tests
+  deps:
+    name: CI - Dependencies and lockfiles
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+      - name: Install exactly what the lockfiles say
+        run: npm ci --prefix frontend && npm ci --prefix backend
+
+  typecheck:
+    name: CI - Typecheck (dashboard and backend)
+    needs: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: "frontend/package-lock.json\nbackend/package-lock.json" }
+      - run: npm ci --prefix frontend && npm ci --prefix backend
+      - name: The copies in backend/ match their sources
+        run: |
+          node backend/sql/sync.mjs
+          git diff --exit-code -- backend/sql backend/src/repo backend/src/claude || { echo "::error::Run npm run sync in backend/ and commit the copies"; exit 1; }
+      - run: npm run typecheck
+
+  frontend:
+    name: CI - Dashboard tests and build
+    needs: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --prefix frontend
+      - run: npm --prefix frontend test
+      - name: Production build (real API, no sample data)
+        run: npm --prefix frontend run build
+        env:
+          VITE_DEMO_MODE: "false"
+
+  backend:
+    name: CI - Backend services (AI rules, posters, reels)
+    needs: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - name: FFmpeg (posters and reels are rendered for real)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: npm ci --prefix backend
+      - run: npm --prefix backend run smoke-test
+
+  api:
+    name: CI - API tests against Postgres
+    needs: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -23,23 +93,69 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            backend/package-lock.json
-      - name: FFmpeg (posters and reels are rendered in the tests)
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - name: FFmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Install
-        run: npm ci --prefix frontend && npm ci --prefix backend
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Dashboard, services and n8n workflow tests
-        run: npm test
-      - name: API tests against Postgres
-        run: npm run test:api
+      - run: npm ci --prefix backend
+      - run: npm run test:api
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+
+  workflows:
+    name: CI - n8n workflows (live paths against fake Meta)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node workflows/setup/live-paths.test.mjs
+      - name: Workflow files are valid JSON
+        run: for f in workflows/*.json; do node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))" || exit 1; echo "ok $f"; done
+
+  compose:
+    name: CI - Docker Compose and deploy scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      # These run on the production server on every deploy: a syntax error must fail here, not there.
+      - name: Deploy scripts
+        run: |
+          for script in deploy/scripts/*.sh workflows/setup/*.sh; do bash -n "$script" && echo "syntax OK  $script"; done
+          shellcheck -S error deploy/scripts/*.sh || echo "shellcheck findings (advisory)"
+      - name: Production compose
+        run: |
+          printf 'POSTGRES_PASSWORD=ci\nSESSION_SECRET=ci\nSERVICE_TOKEN=ci\nN8N_BASIC_AUTH_PASSWORD=ci\nN8N_ENCRYPTION_KEY=ci\n' > .env
+          docker compose --env-file .env -f docker-compose.prod.yml config --quiet
+      - name: Host nginx config
+        run: |
+          sudo mkdir -p /etc/letsencrypt/live/zahzah.aurexis.cc
+          sudo openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=ci \
+            -keyout /etc/letsencrypt/live/zahzah.aurexis.cc/privkey.pem -out /etc/letsencrypt/live/zahzah.aurexis.cc/fullchain.pem 2>/dev/null
+          docker run --rm --network host -v /etc/letsencrypt:/etc/letsencrypt:ro \
+            -v "$PWD/deploy/nginx/zahzah.aurexis.cc.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine nginx -t
+
+  image:
+    name: CI - Container build (${{ matrix.service }})
+    needs: [typecheck, frontend, backend, api, workflows, compose]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: false
+          build-args: |
+            VITE_DEMO_MODE=false
+          tags: zahzah/${{ matrix.service }}:ci
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

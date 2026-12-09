@@ -1,17 +1,22 @@
-name: Production
+name: Production pipeline
 
-# A push to main:
-#   1. CI          the same checks as a pull request
-#   2. Images      backend and frontend, tagged with the commit, in the private GitHub registry
-#   3. Deploy      to the server over SSH (the "production" environment can require approval)
-#   4. Smoke test  https://zahzah.aurexis.cc answers
-#
-# Needs (Settings > Environments > production): variables SSH_HOST, SSH_USER;
-# secrets SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS, APP_ENV. See deploy/README.md.
+# A push to main (or a manual run):
+#   Stage 1   CI: every check of a pull request
+#   Stage 2   Detect what changed since the last production deploy
+#   CD        Publish only the changed images (ghcr.io, private)
+#   Stage 3   Approval: an issue asks the owner; a comment "approve" releases, "deny" stops
+#             (the repository is private on the free plan, where GitHub has no reviewer button)
+#   Stage 3   Deploy production
+#   Stage 4   Record this commit as the last successful deploy (tag production-deployed)
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      deploy_all:
+        description: Rebuild and redeploy everything, even what did not change
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,122 +26,184 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_PREFIX: ghcr.io/aboelhassan22omar
-  SITE: https://zahzah.aurexis.cc
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/zahzah
 
 jobs:
   ci:
-    name: 1. CI
+    name: Stage 1 - CI
     uses: ./.github/workflows/ci.yml
 
-  images:
-    name: 2. Image (${{ matrix.service }})
+  changes:
+    name: Stage 2 - Detect changed services
     needs: ci
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.detect.outputs.backend }}
+      frontend: ${{ steps.detect.outputs.frontend }}
+      infra: ${{ steps.detect.outputs.infra }}
+      deploy: ${{ steps.detect.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: detect
+        shell: bash
+        run: |
+          git fetch --force --tags origin 'refs/tags/production-deployed:refs/tags/production-deployed' 2>/dev/null || true
+          backend=false; frontend=false; infra=false
+          if [ "${{ inputs.deploy_all }}" = "true" ] || ! git rev-parse -q --verify refs/tags/production-deployed >/dev/null; then
+            echo "Full release (manual request or first production deploy)."
+            backend=true; frontend=true; infra=true
+          else
+            changed="$(git diff --name-only refs/tags/production-deployed "$GITHUB_SHA")"
+            printf '%s\n' "$changed"
+            grep -q '^backend/' <<< "$changed" && backend=true
+            grep -q '^frontend/' <<< "$changed" && frontend=true
+            # Compose, deploy scripts, n8n workflows and the bot's brain ship without an image.
+            grep -qE '^(docker-compose\.prod\.yml|deploy/|workflows/|brain/)' <<< "$changed" && infra=true
+          fi
+          deploy=false
+          if [ "$backend" = true ] || [ "$frontend" = true ] || [ "$infra" = true ]; then deploy=true; fi
+          printf 'backend=%s\nfrontend=%s\ninfra=%s\ndeploy=%s\n' "$backend" "$frontend" "$infra" "$deploy" >> "$GITHUB_OUTPUT"
+          {
+            echo "### What ships"
+            echo "| Part | Changes |"
+            echo "|---|---|"
+            echo "| backend image | $backend |"
+            echo "| frontend image | $frontend |"
+            echo "| compose, deploy scripts, n8n workflows, bot brain | $infra |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  cd-publish-backend:
+    name: CD - Publish backend image
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
-    strategy:
-      matrix:
-        service: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - uses: docker/build-push-action@v6
         with:
-          context: ./${{ matrix.service }}
+          context: ./backend
           push: true
-          build-args: |
-            VITE_DEMO_MODE=false
-          tags: |
-            ${{ env.IMAGE_PREFIX }}/zahzah-${{ matrix.service }}:${{ github.sha }}
-            ${{ env.IMAGE_PREFIX }}/zahzah-${{ matrix.service }}:latest
+          tags: ${{ env.IMAGE_PREFIX }}/backend:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,scope=${{ matrix.service }},mode=max
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
-  deploy:
-    name: 3. Deploy
-    needs: images
+  cd-publish-frontend:
+    name: CD - Publish frontend image
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment:
-      name: production
-      url: https://zahzah.aurexis.cc
+    timeout-minutes: 20
     permissions:
       contents: read
-      packages: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          build-args: |
+            VITE_DEMO_MODE=false
+          tags: ${{ env.IMAGE_PREFIX }}/frontend:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
 
-      - name: Check the settings are there
-        env:
-          SSH_HOST: ${{ vars.SSH_HOST }}
-          SSH_USER: ${{ vars.SSH_USER }}
-          HAS_KEY: ${{ secrets.SSH_PRIVATE_KEY != '' }}
-          HAS_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS != '' }}
-          HAS_APP_ENV: ${{ secrets.APP_ENV != '' }}
+  cd-release-ready:
+    name: CD - All release images published
+    needs: [changes, cd-publish-backend, cd-publish-frontend]
+    runs-on: ubuntu-latest
+    # An unchanged service is skipped on purpose; a failed or cancelled build still stops the release.
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.changes.result == 'success' &&
+        needs.changes.outputs.deploy == 'true' &&
+        (needs.cd-publish-backend.result == 'success' || needs.cd-publish-backend.result == 'skipped') &&
+        (needs.cd-publish-frontend.result == 'success' || needs.cd-publish-frontend.result == 'skipped')
+      }}
+    outputs:
+      backend_tag: ${{ steps.tags.outputs.backend_tag }}
+      frontend_tag: ${{ steps.tags.outputs.frontend_tag }}
+    steps:
+      - id: tags
         run: |
-          missing=""
-          [ -n "$SSH_HOST" ] || missing="$missing SSH_HOST(variable)"
-          [ -n "$SSH_USER" ] || missing="$missing SSH_USER(variable)"
-          [ "$HAS_KEY" = true ] || missing="$missing SSH_PRIVATE_KEY"
-          [ "$HAS_HOSTS" = true ] || missing="$missing SSH_KNOWN_HOSTS"
-          [ "$HAS_APP_ENV" = true ] || missing="$missing APP_ENV"
-          [ -z "$missing" ] || { echo "::error::Missing in the production environment:$missing (deploy/README.md)"; exit 1; }
+          # Empty = keep the version the server already runs.
+          echo "backend_tag=${{ needs.changes.outputs.backend == 'true' && github.sha || '' }}" >> "$GITHUB_OUTPUT"
+          echo "frontend_tag=${{ needs.changes.outputs.frontend == 'true' && github.sha || '' }}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release ${GITHUB_SHA}"
+            echo "- backend: ${{ needs.changes.outputs.backend == 'true' && format('{0}/backend:{1}', env.IMAGE_PREFIX, github.sha) || 'unchanged' }}"
+            echo "- frontend: ${{ needs.changes.outputs.frontend == 'true' && format('{0}/frontend:{1}', env.IMAGE_PREFIX, github.sha) || 'unchanged' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prepare SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+  approve:
+    name: Stage 3 - Approve production deploy
+    needs: [changes, cd-release-ready]
+    if: ${{ !cancelled() && needs.changes.outputs.deploy == 'true' && needs.cd-release-ready.result == 'success' }}
+    runs-on: ubuntu-latest
+    # Waits up to 6 hours for the answer, then gives up (nothing is deployed).
+    timeout-minutes: 360
+    permissions:
+      issues: write
+    steps:
+      - uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ github.TOKEN }}
+          approvers: ${{ github.repository_owner }}
+          minimum-approvals: 1
+          issue-title: "نشر زهزه على zahzah.aurexis.cc (${{ github.sha }})"
+          issue-body: |
+            نسخة جديدة جاهزة تنزل على السيرفر.
+
+            - التعديل: ${{ github.event.head_commit.message || 'تشغيل يدوي' }}
+            - السيرفر: ${{ needs.changes.outputs.backend == 'true' && 'هيتحدث' || 'زي ما هو' }}
+            - الداشبورد: ${{ needs.changes.outputs.frontend == 'true' && 'هيتحدث' || 'زي ما هو' }}
+            - الإعدادات والـ workflows ومخ البوت: ${{ needs.changes.outputs.infra == 'true' && 'هتتحدث' || 'زي ما هي' }}
+
+            اكتب **approve** عشان ينزل، أو **deny** عشان يتلغي.
+          exclude-workflow-initiator-as-approver: false
+
+  deploy:
+    name: Stage 3 - Deploy production (approved)
+    needs: [changes, cd-release-ready, approve]
+    if: ${{ !cancelled() && needs.approve.result == 'success' }}
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      backend_tag: ${{ needs.cd-release-ready.outputs.backend_tag }}
+      frontend_tag: ${{ needs.cd-release-ready.outputs.frontend_tag }}
+    secrets: inherit
+
+  mark-deployed:
+    name: Stage 4 - Record this as the last successful deploy
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    # Write access only here, only for these seconds.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Move production-deployed to this commit
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'Host production\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
-            "${{ vars.SSH_HOST }}" "${{ vars.SSH_USER }}" > ~/.ssh/config
-
-      - name: Upload compose, deploy scripts, n8n workflows and the bot brain
-        run: |
-          ssh production 'sudo mkdir -p /opt/zahzah && sudo chown "$(id -u):$(id -g)" /opt/zahzah'
-          tar czf - docker-compose.prod.yml deploy workflows brain | ssh production 'cd /opt/zahzah && rm -rf deploy workflows brain && tar xzf -'
-
-      - name: Upload the owner's settings
-        env:
-          APP_ENV: ${{ secrets.APP_ENV }}
-        run: printf '%s\n' "$APP_ENV" | ssh production 'umask 077 && cat > /opt/zahzah/.env.app'
-
-      - name: Deploy
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          printf '%s' "$GHCR_TOKEN" | ssh production "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
-          status=0
-          ssh production "BACKEND_TAG='${{ github.sha }}' FRONTEND_TAG='${{ github.sha }}' bash /opt/zahzah/deploy/scripts/deploy.sh" || status=$?
-          ssh production 'docker logout ghcr.io' || true
-          exit "$status"
-
-      - name: Smoke test
-        run: |
-          for path in / /api/auth/me /robots.txt; do
-            code=""
-            for attempt in $(seq 1 12); do
-              code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE$path" || true)"
-              [ "$code" = "200" ] && break
-              sleep 5
-            done
-            echo "$path -> $code"
-            [ "$code" = "200" ] || { echo "::error::$path answered $code"; exit 1; }
-          done
-          echo "Live at $SITE ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Remove the SSH key
-        if: always()
-        run: rm -rf ~/.ssh
+          git tag -f production-deployed "$GITHUB_SHA"
+          git push origin production-deployed --force
+          echo "Production is now at \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"

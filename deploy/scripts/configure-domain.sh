@@ -54,7 +54,9 @@ if ! $SUDO test -f "$CERT"; then
   dns="$(getent hosts "$DOMAIN" | awk '{print $1}' | head -1 || true)"
   [ -n "$dns" ] || fail "$DOMAIN has no DNS record yet. Add an A record: zahzah -> ${ip:-the IP of this server}, then deploy again."
   log "requesting the certificate"
-  $SUDO certbot certonly --webroot -w "$WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring
+  email="$(cat "$APP_DIR/.letsencrypt-email" 2>/dev/null || true)"
+  if [ -n "$email" ]; then account=(-m "$email"); else account=(--register-unsafely-without-email); fi
+  $SUDO certbot certonly --webroot -w "$WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos "${account[@]}" --keep-until-expiring
 fi
 
 if install_conf "$(cat "$SRC")"; then log "published https://$DOMAIN"; else log "https://$DOMAIN already up to date"; fi
