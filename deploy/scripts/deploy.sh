@@ -102,10 +102,14 @@ fi
 hash="$(cat workflows/*.json workflows/setup/import.sh | sha256sum | cut -d' ' -f1)"
 if [ "$(cat .workflows.sha 2>/dev/null || true)" != "$hash" ]; then
   log "importing the n8n workflows"
-  for _ in $(seq 1 30); do docker exec zahzah-workflows true 2>/dev/null && break; sleep 2; done
-  sleep 10
-  docker exec zahzah-workflows sh /home/node/workflows/setup/import.sh
-  docker restart zahzah-workflows >/dev/null
+  # Alone, in a one-off container: next to the running n8n, two n8n processes do not fit in its
+  # memory limit (the import was killed on the first deploy), and both would migrate its database.
+  compose stop workflows
+  if ! compose run --rm --no-deps --entrypoint sh workflows /home/node/workflows/setup/import.sh; then
+    compose up -d workflows
+    fail "the n8n workflows could not be imported; n8n runs with the previous ones"
+  fi
+  compose up -d workflows
   echo "$hash" > .workflows.sha
 fi
 

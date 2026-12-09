@@ -51,4 +51,4 @@ for id in $IDS; do
 done
 
 echo "Done. All 5 workflows are published."
-echo "Now restart n8n so it picks them up: docker restart growth-command-workflows"
+echo "Now (re)start n8n so it picks them up."
