@@ -105,3 +105,49 @@ export async function apiRequest<T>(method: HttpMethod, path: string, body?: unk
   }
   return parsed as T;
 }
+
+/**
+ * Sends one file as the raw request body (the backend streams it to disk), with upload progress.
+ * Errors are the same ApiError values as apiRequest.
+ */
+export function apiUpload<T>(path: string, file: Blob, onProgress?: (share: number) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', path);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded / event.total);
+    };
+    xhr.onerror = () =>
+      reject(new ApiError(0, 'Cannot reach the ORBIT server. Check your connection and try again.', {
+        messageAr: 'الرفع وقف. شوف النت وجرّب تاني.',
+      }));
+    xhr.onload = () => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(xhr.responseText);
+      } catch {
+        parsed = undefined;
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const fallback = xhr.status === 413
+          ? { en: 'The file is too large.', ar: 'الملف كبير جداً.' }
+          : (FALLBACK_MESSAGES[xhr.status] ?? SERVER_DOWN);
+        reject(new ApiError(xhr.status, readString(parsed, 'message') ?? fallback.en, {
+          code: readString(parsed, 'error'),
+          messageAr: readString(parsed, 'messageAr') ?? fallback.ar,
+        }));
+        return;
+      }
+      if (typeof parsed !== 'object' || parsed === null) {
+        reject(new ApiError(xhr.status, SERVER_DOWN.en, { code: 'invalid_response', messageAr: SERVER_DOWN.ar }));
+        return;
+      }
+      onProgress?.(1);
+      resolve(parsed as T);
+    };
+    xhr.send(file);
+  });
+}

@@ -388,3 +388,23 @@ CREATE INDEX IF NOT EXISTS idx_competitors_project_analyzed
 
 CREATE INDEX IF NOT EXISTS idx_weekly_reports_project_week
     ON weekly_reports (project_id, week_end DESC);
+
+-- Project library (owner, 2026-12-09): photos and videos the owner uploads.
+--   product: real photos of the products; the WhatsApp and Messenger bot sends them when a customer
+--            asks to see them ("صور على الطبيعة"). label = which product it shows.
+--   style:   references for the look of posts and videos. note = what to take from it.
+-- The file lives in the media volume as file_name and is served at /media/<file_name>.
+CREATE TABLE IF NOT EXISTS library_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('product', 'style')),
+    media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video')),
+    file_name TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL DEFAULT '',
+    note TEXT,
+    size_bytes BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_library_items_project_kind
+    ON library_items (project_id, kind, created_at DESC);

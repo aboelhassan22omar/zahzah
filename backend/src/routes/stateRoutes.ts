@@ -6,6 +6,7 @@ import { generateNextDay, regeneratePost } from '../repo/contentEngine.js';
 import type { LeadStatus, NavTab, NotificationType } from '../repo/domain.js';
 import { addCompetitor, createWeeklyReport } from '../repo/intel.js';
 import { queueRender, renderMissingAssets } from '../repo/media.js';
+import { deleteLibraryItem, saveUpload, updateLibraryItem } from '../repo/library.js';
 import { buyerQueue, decideBuyerAction, recordBuyerResult, runMediaBuyer, setMediaBuyer } from '../repo/mediaBuyer.js';
 import {
   approvePost,
@@ -42,7 +43,7 @@ import {
 
 const LEAD_STATUSES: LeadStatus[] = ['new', 'contacted', 'qualified', 'demo_booked', 'won', 'lost'];
 const NOTIFICATION_TYPES: NotificationType[] = ['content_regenerated', 'human_handoff', 'deal_closed', 'buffer_ready'];
-const TABS: NavTab[] = ['overview', 'paid-ads', 'whatsapp-leads', 'content-monitor', 'growth-intel', 'automations'];
+const TABS: NavTab[] = ['overview', 'paid-ads', 'whatsapp-leads', 'content-monitor', 'library', 'growth-intel', 'automations'];
 
 /** Runs the change, then answers with the complete fresh state plus any extra keys. */
 function mutation(change: (ctx: RouteContext) => Promise<Record<string, unknown> | void>): Route['handler'] {
@@ -137,6 +138,29 @@ export const stateRoutes: Route[] = [
       // A new brand kit: every waiting post and video is drawn again, in the background.
       if (await updateProject((await findProject(params.id)).id, fields)) void renderMissingAssets().catch(() => undefined);
     }),
+  },
+  // The project library: photos and videos uploaded as the raw request body (see repo/library.ts).
+  {
+    method: 'POST',
+    path: '/api/projects/:id/library',
+    rawBody: true,
+    handler: mutation(async ({ req, params }) => ({ createdLibraryItemId: await saveUpload((await findProject(params.id)).id, req) })),
+  },
+  {
+    method: 'PATCH',
+    path: '/api/library/:id',
+    handler: mutation(({ params, body }) =>
+      updateLibraryItem(uuidParam(params.id, 'File'), {
+        label: optionalText(body, 'label', 120),
+        note: body.note === null ? null : optionalText(body, 'note', 600),
+        kind: optionalEnum(body, 'kind', ['product', 'style'] as const),
+      })
+    ),
+  },
+  {
+    method: 'DELETE',
+    path: '/api/library/:id',
+    handler: mutation(({ params }) => deleteLibraryItem(uuidParam(params.id, 'File'))),
   },
   {
     method: 'POST',

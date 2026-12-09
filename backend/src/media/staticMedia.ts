@@ -11,6 +11,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
 };

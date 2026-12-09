@@ -136,6 +136,14 @@ const tests = {
     const again = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [{ ...draft, recently_flagged_human: true }] }, answer: () => ({}) });
     assert.equal(again.calls.length, 1);
   },
+  async 'WhatsApp: product photos from the library follow the text'() {
+    const photos = [{ url: 'https://zahzah.aurexis.cc/media/lib-1.jpg', caption: 'خمار شيفون' }, { url: 'https://zahzah.aurexis.cc/media/lib-2.jpg', caption: '' }];
+    const draft = { project_id: 'a', project_name: 'DA', from: '201111', phone_number_id: '555', text: 'صور على الطبيعة', reply_text: 'اتفضلي', photos, problem: null };
+    const { out, calls } = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [draft] }, answer: () => ({ messages: [{ id: 'w' }] }) });
+    assert.deepEqual(calls.map((c) => c.body.type), ['text', 'image', 'image']);
+    assert.equal(calls[1].body.image.link, photos[0].url); assert.equal(calls[1].body.image.caption, 'خمار شيفون'); assert.equal('caption' in calls[2].body.image, false);
+    assert.equal(out[0].photos_sent, 2);
+  },
   async 'WhatsApp: wrong signature and delivery receipts are dropped'() {
     const body = { entry: [{ changes: [{ value: { metadata: { phone_number_id: '555' }, contacts: [{ profile: { name: 'كريم' } }], messages: [{ id: 'm', from: '201', type: 'text', text: { body: 'اهلا' } }] } }] }] };
     const raw = JSON.stringify(body), env = { ...LIVE, META_APP_SECRET: 'secret' };

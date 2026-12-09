@@ -49,7 +49,7 @@ export function useOrbit(): OrbitValue {
   return v;
 }
 
-const TABS: NavTab[] = ['overview', 'paid-ads', 'whatsapp-leads', 'content-monitor', 'growth-intel', 'automations'];
+const TABS: NavTab[] = ['overview', 'paid-ads', 'whatsapp-leads', 'content-monitor', 'library', 'growth-intel', 'automations'];
 const tabFromHash = (): NavTab => {
   const h = window.location.hash.replace(/^#\/?/, '') as NavTab;
   return TABS.includes(h) ? h : 'overview';

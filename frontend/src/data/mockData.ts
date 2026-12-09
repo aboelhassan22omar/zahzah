@@ -1708,6 +1708,7 @@ export function createInitialDemoState(): DemoStoreState {
         recentlyChanged: new Set(),
       }).decisions, project.mediaBuyerMode ?? 'suggest', isoTimestampDaysAgo(0, 9, 0), () => `buy-${project.id}-${Math.random().toString(36).slice(2, 10)}`),
     ),
+    library: [],
     rollingBufferDaysReady,
   };
 }

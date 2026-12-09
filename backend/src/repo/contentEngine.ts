@@ -1,4 +1,5 @@
 import { generateSocialPostCopy, regenerateSocialPostCopy } from '../claude/claudeService.js';
+import { styleNotesFor } from './library.js';
 import { query, withTransaction } from '../db/pool.js';
 import { HttpError } from '../routes/http.js';
 import { normalizeHashtags } from '../routes/validate.js';
@@ -119,7 +120,13 @@ async function writeFreshCopy(
   angle: string,
   upcomingSeason: UpcomingSeason | undefined
 ): Promise<CopyGenerationResponse> {
-  const request = { ...projectContext(project), platform: slot.platform, mediaType: slot.mediaType, upcomingSeason };
+  const request = {
+    ...projectContext(project),
+    styleReferences: await styleNotesFor(project.id),
+    platform: slot.platform,
+    mediaType: slot.mediaType,
+    upcomingSeason,
+  };
   let copy = await generateSocialPostCopy({
     ...request,
     topic: used.length > 0 ? `${angle}. Use a different idea from these recent posts: ${used.slice(0, 12).join(' | ')}` : angle,
@@ -250,6 +257,7 @@ export async function regeneratePost(postId: string, feedback: string | undefine
     const isVideo = post.media_type === 'short_video';
     const request = {
       ...projectContext(project),
+      styleReferences: await styleNotesFor(project.id),
       platform: post.platform as Platform,
       mediaType: isVideo ? ('short_video' as const) : ('image' as const),
       originalTitle: post.title as string,

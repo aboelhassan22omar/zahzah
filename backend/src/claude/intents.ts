@@ -54,6 +54,20 @@ export function asksForPrice(text: string): boolean {
   return PRICE_QUESTION.some((pattern) => pattern.test(normalised));
 }
 
+const PHOTO_QUESTION = [
+  words('صور|صوره|صورها|صورته|صورتها|صورهم|الصور|فيديو|فيديوهات|كتالوج|كاتالوج|موديلات|الموديلات'),
+  // Not a bare "اشوف": "هشوف وأرد عليك" is not a request for photos.
+  words('وريني|ورينا|وريهوني|فرجني|فرجيني|فرجنا'),
+  words('(?:علي|ع) الطبيعه|صور حقيقيه|شكلها ايه|شكله ايه'),
+  /\b(?:photos?|pictures?|pics?|images?|catalog(?:ue)?|videos?|real (?:look|photos?))\b/,
+];
+
+/** "عايزة أشوف صور على الطبيعة", "ابعتلي الموديلات", "send pictures": the bot answers with product photos. */
+export function asksForPhotos(text: string): boolean {
+  const normalised = normaliseMessage(text);
+  return PHOTO_QUESTION.some((pattern) => pattern.test(normalised));
+}
+
 const DETAILS_QUESTION = [
   words('تفاصيل|تفاصيله|تفاصيلكم|باقه|باقات|باقاتكم|اشتراك|اشتراكات|اشترك|نشترك|جنيه|عرض|عروض|توصيل|متاح|متوفر|فين|ازاي|اطلب|احجز|ابعتلي|معلومات'),
   /\b(?:details?|info|information|packages?|plans?|dm|pm|order|available|delivery|subscribe|interested|offers?)\b/,

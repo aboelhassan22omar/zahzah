@@ -3,6 +3,7 @@ import type {
   ContentPost,
   DemoStoreState,
   LeadStatus,
+  LibraryKind,
   MediaBuyerMode,
   MenuSelection,
   NewCompetitorInput,
@@ -27,6 +28,16 @@ export interface MediaBuyerPatch {
   monthlyBudgetEgp?: number;
 }
 export type NewNotificationInput = Omit<AppNotification, 'id' | 'createdAt' | 'read'>;
+
+export interface LibraryUpload {
+  kind: LibraryKind;
+  /** product: which product it shows. style: a short name. */
+  label?: string;
+  note?: string;
+  /** 0..1 while the file goes up. */
+  onProgress?: (share: number) => void;
+}
+export type LibraryItemPatch = { label?: string; note?: string | null; kind?: LibraryKind };
 
 export interface LoginResult {
   ok: boolean;
@@ -55,6 +66,8 @@ export interface WhatsAppSimulation {
   /** Where the escalation or deal alert goes. Only set when needsHuman or dealReady. */
   alertPhone?: string;
   mode: 'deterministic' | 'live' | 'demo';
+  /** Product photos from the library sent after the text. */
+  photos?: Array<{ url: string; caption: string }>;
 }
 
 export interface CommentSimulationInput {
@@ -114,6 +127,10 @@ export interface GrowthRepository {
   /** Reads the ads now ('all' = every project) and updates the suggestions. */
   runMediaBuyer(projectId: string): Promise<DemoStoreState>;
   decideBuyerAction(actionId: string, decision: 'approve' | 'dismiss'): Promise<DemoStoreState>;
+  /** Uploads one photo or video to a project's library. */
+  uploadLibraryItem(projectId: string, file: File, options: LibraryUpload): Promise<DemoStoreState>;
+  updateLibraryItem(itemId: string, patch: LibraryItemPatch): Promise<DemoStoreState>;
+  deleteLibraryItem(itemId: string): Promise<DemoStoreState>;
   toggleWorkflowStatus(workflowId: string): Promise<DemoStoreState>;
   runWorkflow(workflowId: string): Promise<DemoStoreState>;
   /** Local mode only. */

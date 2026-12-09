@@ -150,6 +150,8 @@ export interface Route {
   /** Pattern such as /api/projects/:id/channels */
   path: string;
   handler: RouteHandler;
+  /** The handler reads the request body itself (file uploads); no JSON parsing. */
+  rawBody?: boolean;
 }
 
 export function matchRoute(

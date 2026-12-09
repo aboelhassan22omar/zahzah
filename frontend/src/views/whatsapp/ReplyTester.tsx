@@ -190,12 +190,14 @@ export function ReplyTester({ onClose }: { onClose: () => void }) {
                 <div key={i} className="space-y-3">
                   <Bubble from="customer">{x.text}</Bubble>
                   {x.result && <Bubble from="us">{x.result.replyText}</Bubble>}
+                  {x.result && <SentPhotos photos={x.result.photos} />}
                 </div>
               ))}
               <Bubble from="customer">{exchange!.text}</Bubble>
               {result ? (
                 <>
                   <Bubble from="us" meta={tr(`Sent after typing for ${result.typingDelaySec} s`, `اتبعت بعد ${seconds(result.typingDelaySec)}، كأن حد بيكتب`)}>{result.replyText}</Bubble>
+                  <SentPhotos photos={result.photos} />
                   <Routing result={result} project={project} />
                 </>
               ) : (
@@ -267,5 +269,20 @@ function Routing({ result, project }: { result: WhatsAppSimulation; project: Pro
         </p>
       </div>
     </div>
+  );
+}
+
+/** Product photos from the library that went out after the text, as WhatsApp shows them. */
+function SentPhotos({ photos }: { photos?: Array<{ url: string; caption: string }> }) {
+  if (!photos?.length) return null;
+  return (
+    <ul className="ms-auto flex max-w-[min(34rem,88%)] flex-wrap justify-end gap-2" aria-label="صور اتبعتت للعميل">
+      {photos.map((photo) => (
+        <li key={photo.url} className="w-36 overflow-hidden rounded-panel bg-accent-soft">
+          <img src={photo.url} alt={photo.caption || 'صورة منتج'} loading="lazy" className="aspect-square w-full object-cover" />
+          {photo.caption && <p dir="auto" className="px-2 py-1.5 text-sm text-ink">{photo.caption}</p>}
+        </li>
+      ))}
+    </ul>
   );
 }

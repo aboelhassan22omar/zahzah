@@ -10,6 +10,7 @@ import type {
   Project,
   ProjectChannelsPatch,
   WeeklyReport,
+  LibraryItem,
   WhatsAppLead,
   WorkflowRun,
 } from '../types/domain';
@@ -27,6 +28,8 @@ import type {
   NewNotificationInput,
   MediaBuyerPatch,
   OwnerProfilePatch,
+  LibraryItemPatch,
+  LibraryUpload,
   PostDetailsPatch,
   VoiceSynthesis,
   WhatsAppSimulation,
@@ -631,6 +634,61 @@ export class LocalDemoRepository implements GrowthRepository {
       ...current,
       competitors: [buildCustomCompetitor(input, project), ...current.competitors],
     };
+    this.saveState(next);
+    return next;
+  }
+
+  async uploadLibraryItem(projectId: string, file: File, options: LibraryUpload): Promise<DemoStoreState> {
+    const current = this.readRaw();
+    if (!current.projects.some((p) => p.id === projectId)) throw new Error('Choose one project first.');
+    const video = file.type.startsWith('video/');
+    if (!video && !file.type.startsWith('image/')) throw new Error('ارفع صورة أو فيديو.');
+    // Small pictures survive a reload in the demo; anything bigger lives until the page closes.
+    const url = !video && file.size < 1_500_000
+      ? await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('مقدرناش نقرا الملف.'));
+          reader.readAsDataURL(file);
+        })
+      : URL.createObjectURL(file);
+    options.onProgress?.(1);
+    const item: LibraryItem = {
+      id: newId('lib'),
+      projectId,
+      kind: options.kind,
+      mediaType: video ? 'video' : 'image',
+      url,
+      label: options.label?.trim() ?? '',
+      note: options.note?.trim() || null,
+      sizeBytes: file.size,
+      createdAt: new Date().toISOString(),
+    };
+    const next: DemoStoreState = { ...current, library: [item, ...(current.library ?? [])] };
+    this.saveState(next);
+    return next;
+  }
+
+  async updateLibraryItem(itemId: string, patch: LibraryItemPatch): Promise<DemoStoreState> {
+    const current = this.readRaw();
+    const library = (current.library ?? []).map((item) =>
+      item.id === itemId
+        ? {
+            ...item,
+            ...(patch.label !== undefined ? { label: patch.label.trim() } : {}),
+            ...(patch.note !== undefined ? { note: patch.note?.trim() || null } : {}),
+            ...(patch.kind ? { kind: patch.kind } : {}),
+          }
+        : item
+    );
+    const next: DemoStoreState = { ...current, library };
+    this.saveState(next);
+    return next;
+  }
+
+  async deleteLibraryItem(itemId: string): Promise<DemoStoreState> {
+    const current = this.readRaw();
+    const next: DemoStoreState = { ...current, library: (current.library ?? []).filter((item) => item.id !== itemId) };
     this.saveState(next);
     return next;
   }

@@ -8,11 +8,13 @@ import type {
   Project,
   ProjectChannelsPatch,
 } from '../types/domain';
-import { ApiError, apiRequest, notifySessionExpired, type HttpMethod } from './apiClient';
+import { ApiError, apiRequest, apiUpload, notifySessionExpired, type HttpMethod } from './apiClient';
 import type {
   CommentSimulation,
   CommentSimulationInput,
   GrowthRepository,
+  LibraryItemPatch,
+  LibraryUpload,
   LoginResult,
   MediaBuyerPatch,
   NewLeadInput,
@@ -40,6 +42,7 @@ interface WhatsAppReplyResponse {
   dealReady: boolean;
   suggestedTypingDelaySec: number;
   alertPhoneTarget?: string;
+  photos?: Array<{ path: string; caption: string }>;
 }
 
 interface CommentReplyResponse {
@@ -124,6 +127,27 @@ export class ApiRepository implements GrowthRepository {
       return this.signedOutState();
     }
     return this.requestState('PATCH', '/api/owner-profile', patch);
+  }
+
+  async uploadLibraryItem(projectId: string, file: File, options: LibraryUpload): Promise<DemoStoreState> {
+    const query = new URLSearchParams({ kind: options.kind });
+    if (options.label?.trim()) query.set('label', options.label.trim());
+    if (options.note?.trim()) query.set('note', options.note.trim());
+    try {
+      const response = await apiUpload<MutationResponse>(`/api/projects/${seg(projectId)}/library?${query}`, file, options.onProgress);
+      return this.accept(response);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return this.endSession();
+      throw error;
+    }
+  }
+
+  updateLibraryItem(itemId: string, patch: LibraryItemPatch): Promise<DemoStoreState> {
+    return this.requestState('PATCH', `/api/library/${seg(itemId)}`, patch);
+  }
+
+  deleteLibraryItem(itemId: string): Promise<DemoStoreState> {
+    return this.requestState('DELETE', `/api/library/${seg(itemId)}`);
   }
 
   addProject(input: NewProjectInput): Promise<DemoStoreState> {
@@ -238,6 +262,7 @@ export class ApiRepository implements GrowthRepository {
       typingDelaySec: reply.suggestedTypingDelaySec,
       alertPhone: reply.needsHuman || reply.dealReady ? reply.alertPhoneTarget : undefined,
       mode: reply.mode,
+      photos: reply.photos?.map((p) => ({ url: p.path, caption: p.caption })),
     };
   }
 
@@ -315,6 +340,7 @@ export class ApiRepository implements GrowthRepository {
       competitors: response.competitors ?? [],
       weeklyReports: response.weeklyReports ?? [],
       buyerActions: response.buyerActions ?? [],
+      library: response.library ?? [],
       rollingBufferDaysReady: response.rollingBufferDaysReady ?? {},
     };
     this.rememberLocale(response.owner.preferredLocale);
@@ -347,6 +373,7 @@ export class ApiRepository implements GrowthRepository {
       competitors: [],
       weeklyReports: [],
       buyerActions: [],
+      library: [],
       rollingBufferDaysReady: {},
     };
   }

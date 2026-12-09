@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bell, Bot, CalendarDays, Check, ChevronDown, House, Lightbulb, LogOut, Megaphone, MessageCircle, MoreHorizontal, Plus, Settings, UserRound, X } from 'lucide-react';
+import { Bell, Bot, CalendarDays, Check, ChevronDown, House, Images, Lightbulb, LogOut, Megaphone, MessageCircle, MoreHorizontal, Plus, Settings, UserRound, X } from 'lucide-react';
 import type { AppNotification, NavTab } from '../types/domain';
 import { EmptyState, IconButton } from '../ui';
 import { Logo, Mark } from '../ui/Logo';
@@ -17,6 +17,7 @@ const MAIN_NAV: NavItem[] = [
   { id: 'paid-ads', icon: Megaphone, en: 'Ads', ar: 'الإعلانات', hint: 'فلوسك والميديا باير' },
 ];
 const MORE_NAV: NavItem[] = [
+  { id: 'library', icon: Images, en: 'Library', ar: 'المكتبة', hint: 'صور منتجاتك والستايل' },
   { id: 'growth-intel', icon: Lightbulb, en: 'Ideas', ar: 'أفكار تكبّرك', hint: 'نصايح وتقرير الأسبوع' },
   { id: 'automations', icon: Bot, en: 'Runs by itself', ar: 'شغال لوحده', hint: 'اللي بيتعمل من غير ما تتدخل' },
 ];

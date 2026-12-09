@@ -63,7 +63,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (!match) throw new HttpError(404, 'This address does not exist.', { ar: 'الصفحة دي مش موجودة.' });
   if (match === 'method-mismatch') throw new HttpError(404, `${method} is not supported on this address.`);
 
-  const body = method === 'GET' ? {} : await readJsonBody(req);
+  const body = method === 'GET' || match.route.rawBody ? {} : await readJsonBody(req);
   sendJson(res, 200, await match.route.handler({ req, res, params: match.params, body }));
 }
 

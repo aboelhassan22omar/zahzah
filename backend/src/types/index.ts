@@ -44,6 +44,8 @@ export interface CopyGenerationRequest {
   /** The only allowed source of price text (projects.public_price_summary). */
   publicPriceSummary?: string;
   brandVoiceRules?: string;
+  /** What the owner wrote about the style references of the library (repo/library.ts). */
+  styleReferences?: string[];
 }
 
 export interface CopyRegenerationRequest {
@@ -65,6 +67,7 @@ export interface CopyRegenerationRequest {
   /** The only allowed source of price text (projects.public_price_summary). */
   publicPriceSummary?: string;
   brandVoiceRules?: string;
+  styleReferences?: string[];
 }
 
 export interface CopyGenerationResponse {
@@ -123,6 +126,11 @@ export interface WhatsAppReplyResponse {
   llmCalled: boolean;
   model?: string;
   notes?: string;
+  /**
+   * Product photos from the project library to send after the text, in order (at most 4).
+   * url is public (WhatsApp and Messenger fetch it); path is for the dashboard.
+   */
+  photos?: Array<{ id: string; url: string; path: string; caption: string }>;
 }
 
 export interface ImageGenerationRequest {

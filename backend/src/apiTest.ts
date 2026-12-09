@@ -111,7 +111,7 @@ const state = async () => (await call<BootstrapState>('GET', '/api/bootstrap')).
 
 const STATE_KEYS = [
   'owner', 'projects', 'snapshots', 'campaigns', 'leads', 'posts', 'workflows', 'workflowRuns',
-  'notifications', 'competitors', 'weeklyReports', 'buyerActions', 'rollingBufferDaysReady',
+  'notifications', 'competitors', 'weeklyReports', 'buyerActions', 'library', 'rollingBufferDaysReady',
 ];
 const MISSING_ID = '99999999-9999-4999-8999-999999999999';
 
@@ -854,4 +854,55 @@ test('production makes the first real project once, and a deleted one stays dele
     Object.assign(config, { demoMode: saved });
     await query(`DELETE FROM data_migrations WHERE id = 'first-project-dar-al-amira'`);
   }
+});
+
+test('library: upload a product photo, the bot sends it on request, then delete it', async () => {
+  const pp = (await state()).projects.find((p) => p.slug === 'pocket-pager')!;
+  // Smallest valid JPEG header is enough: the backend checks the signature, not the picture.
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
+  const upload = (type: string, data: Buffer, query = 'kind=product&label=%D8%AE%D9%85%D8%A7%D8%B1%20%D8%A8%D9%8A%D8%AC') =>
+    fetch(`${base}/api/projects/${pp.id}/library?${query}`, { method: 'POST', headers: { Cookie: cookie, 'Content-Type': type }, body: data });
+
+  // A file that is not what it says is refused, and nothing is left behind.
+  assert.equal((await upload('image/jpeg', Buffer.from('<html>not a photo</html>'))).status, 415);
+  assert.equal((await upload('application/pdf', jpeg)).status, 415);
+  assert.equal((await upload('image/jpeg', jpeg, 'kind=menu')).status, 400);
+
+  const okReply = await upload('image/jpeg', jpeg);
+  assert.equal(okReply.status, 200);
+  const created = (await okReply.json()) as BootstrapState & { createdLibraryItemId: string };
+  const item = created.library.find((i) => i.id === created.createdLibraryItemId)!;
+  assert.equal(item.kind, 'product');
+  assert.equal(item.label, 'خمار بيج');
+  assert.equal(item.mediaType, 'image');
+  assert.match(item.url, /^\/media\/lib-[0-9a-f-]+\.jpg$/);
+  const served = await fetch(base + item.url);
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get('content-type'), 'image/jpeg');
+
+  const savedBase = config.publicMediaBaseUrl;
+  Object.assign(config, { publicMediaBaseUrl: 'https://zahzah.example' });
+  try {
+    const reply = await call('POST', '/api/whatsapp/reply', { projectId: pp.id, fromPhone: '+201099990077', messageText: 'ممكن صور على الطبيعة للخمار؟' });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.photos?.length, 1);
+    assert.equal(reply.body.photos[0].url, `https://zahzah.example${item.url}`);
+    assert.equal(reply.body.photos[0].caption, 'خمار بيج');
+    // Not asked: no photos.
+    const plain = await call('POST', '/api/whatsapp/reply', { projectId: pp.id, fromPhone: '+201099990078', messageText: 'بتشتغلوا لحد امتى؟' });
+    assert.equal(plain.body.photos, undefined);
+  } finally {
+    Object.assign(config, { publicMediaBaseUrl: savedBase });
+  }
+
+  const renamed = await mutate('PATCH', `/api/library/${item.id}`, { label: 'خمار شيفون بيج' });
+  assert.equal(renamed.library.find((i: { id: string }) => i.id === item.id)!.label, 'خمار شيفون بيج');
+  const gone = await mutate('DELETE', `/api/library/${item.id}`);
+  assert.equal(gone.library.some((i: { id: string }) => i.id === item.id), false);
+  assert.equal((await fetch(base + item.url)).status, 404);
+
+  // No photos in the library: the customer's request reaches the owner.
+  const none = await call('POST', '/api/whatsapp/reply', { projectId: pp.id, fromPhone: '+201099990079', messageText: 'ابعتلي صور المنتج' });
+  assert.equal(none.body.needsHuman, true);
+  assert.match(none.body.humanReason, /المكتبة/);
 });

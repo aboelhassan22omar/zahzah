@@ -1,4 +1,5 @@
 import { query, type Row } from '../db/pool.js';
+import { listLibrary } from './library.js';
 import type {
   ApprovalStatus,
   AppNotification,
@@ -319,7 +320,7 @@ export async function countReadyDays(): Promise<Record<string, number>> {
 
 /** Everything the dashboard shows. Polled every 30 s, so history is bounded. */
 export async function loadBootstrapState(): Promise<BootstrapState> {
-  const [owners, projects, snapshots, campaigns, leads, posts, notifications, competitors, reports, workflows, runs, readyDays, buyerActions] =
+  const [owners, projects, snapshots, campaigns, leads, posts, notifications, competitors, reports, workflows, runs, readyDays, buyerActions, library] =
     await Promise.all([
       query('SELECT * FROM owner_profile ORDER BY created_at LIMIT 1'),
       query('SELECT * FROM projects ORDER BY created_at, id'),
@@ -362,6 +363,7 @@ export async function loadBootstrapState(): Promise<BootstrapState> {
          WHERE status IN ('proposed', 'approved') OR created_at > NOW() - INTERVAL '60 days'
          ORDER BY created_at DESC, id LIMIT 200`
       ),
+      listLibrary(),
     ]);
 
   return {
@@ -377,6 +379,7 @@ export async function loadBootstrapState(): Promise<BootstrapState> {
     competitors: competitors.map(mapCompetitor),
     weeklyReports: reports.map(mapReport),
     buyerActions: buyerActions.map(mapBuyerAction),
+    library,
     rollingBufferDaysReady: readyDays,
   };
 }

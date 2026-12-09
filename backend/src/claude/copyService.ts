@@ -47,6 +47,7 @@ const COPY_RULES = [
   'winningHookFromPastPosts, when present, describes the opening that performed best so far: build the first line and the first video scene on that pattern, in fresh words. It is an internal note, so never copy it or its figures into the post.',
   'upcomingSeason, when present, is days away: tie the situation in the post to it naturally. Do not invent a seasonal offer.',
   'brandVoiceRules come from the business owner; follow them unless they conflict with the price and fact rules.',
+  'styleReferences, when present, are notes the owner wrote about posts and videos whose look they like: follow that mood, colours, framing and pace in the image prompt and the video scenes. They describe a look, not facts: never copy claims from them into the post.',
 ].join('\n');
 
 /** Published hashtags are Arabic only: Latin ones are dropped, and too few left makes the copy unusable. */
@@ -126,6 +127,7 @@ async function writeCopy({ req, name, task, extra, replacedTitle }: CopyJob): Pr
       tone: req.tone,
       publicPriceSummary: price,
       brandVoiceRules: req.brandVoiceRules,
+      styleReferences: req.styleReferences?.length ? req.styleReferences : undefined,
       winningHookFromPastPosts: req.autoLearnedBestHook,
       upcomingSeason: req.upcomingSeason,
       ...extra,

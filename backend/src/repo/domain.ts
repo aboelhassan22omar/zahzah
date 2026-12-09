@@ -7,7 +7,8 @@ export type NavTab =
   | 'whatsapp-leads'
   | 'content-monitor'
   | 'growth-intel'
-  | 'automations';
+  | 'automations'
+  | 'library';
 
 export interface OwnerProfile {
   id: string;
@@ -64,6 +65,28 @@ export type BrandStyle = 'flood' | 'deep' | 'paper';
 export type MediaBuyerMode = 'off' | 'suggest' | 'auto';
 export type BuyerActionKind = 'scale_up' | 'scale_down' | 'pause' | 'boost_post' | 'new_creative';
 export type BuyerActionStatus = 'proposed' | 'approved' | 'applied' | 'dismissed' | 'failed';
+
+export type LibraryKind = 'product' | 'style';
+
+/**
+ * A photo or video the owner uploaded to a project's library (table `library_items`).
+ * product: real product photos the bot sends when a customer asks to see them.
+ * style: references for the look of posts and videos.
+ */
+export interface LibraryItem {
+  id: string;
+  projectId: string;
+  kind: LibraryKind;
+  mediaType: 'image' | 'video';
+  /** Served by the backend, for example /media/lib-….jpg */
+  url: string;
+  /** product: which product it shows. style: a short name. */
+  label: string;
+  /** style: what to take from it (colours, mood, framing). */
+  note: string | null;
+  sizeBytes: number;
+  createdAt: string;
+}
 
 /** One change the media buyer wants to make (table `media_buyer_actions`). Texts are Arabic. */
 export interface MediaBuyerAction {
@@ -315,6 +338,7 @@ export interface DemoStoreState {
   competitors: CompetitorProfile[];
   weeklyReports: WeeklyReport[];
   buyerActions: MediaBuyerAction[];
+  library: LibraryItem[];
   rollingBufferDaysReady: Record<string, number>;
 }
 

@@ -13,6 +13,7 @@ const VIEWS: Record<NavTab, ComponentType> = {
   'content-monitor': lazy(() => import('./views/ContentStudioView')),
   'growth-intel': lazy(() => import('./views/GrowthLabView')),
   automations: lazy(() => import('./views/AutomationsView')),
+  library: lazy(() => import('./views/LibraryView')),
 };
 const ProfileDialog = lazy(() => import('./views/ProfileDialog'));
 const AddProjectDialog = lazy(() => import('./views/AddProjectDialog'));
