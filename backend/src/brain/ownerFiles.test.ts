@@ -15,13 +15,23 @@ test('FAQ: 80 answers, unconfirmed facts become "the team will confirm", the clo
   assert.deepEqual(faqFor('no-such-project', 'بيشف؟'), []);
 });
 
-test('plan: 30 days of two posts and a reel, the same day of the plan for the same date', () => {
+test('plan: 7 days of two posts and a reel (14 posts + 7 reels), deterministic by date', () => {
   const plan = parsePlan(fs.readFileSync(path.join(config.brainDir, 'dar-al-amira.plan.json'), 'utf8'));
-  assert.equal(plan.length, 30);
+  assert.equal(plan.length, 7);
   assert.ok(plan.every((d) => d.posts.length === 2 && d.reel && d.reel.scenes.length >= 2));
   assert.ok(plan.every((d) => [...d.posts, d.reel!].every((i) => i.caption.includes('واتساب') && !/اتصل|كلمينا/.test(i.caption))));
+  // Prices as in the store (catalog.json is in piasters, like /v1/products).
+  const catalog = JSON.parse(fs.readFileSync(new URL('../../assets/brands/dar-al-amira/catalog/catalog.json', import.meta.url), 'utf8')).products;
+  const price = new Map(catalog.map((p: { slug: string; price: number }) => [p.slug, p.price / 100]));
+  assert.ok(plan.every((d) => [...d.posts, d.reel!].every((i) => price.get(i.productSlug) === i.priceEgp)));
   assert.deepEqual(planDayFor('dar-al-amira', '2026-12-12'), planDayFor('dar-al-amira', '2026-12-12'));
   assert.notDeepEqual(planDayFor('dar-al-amira', '2026-12-12'), planDayFor('dar-al-amira', '2026-12-13'));
+  // Seven days, then it starts again; day 1 is Monday 2026-12-14, so the Friday day lands on Fridays.
+  assert.deepEqual(planDayFor('dar-al-amira', '2026-12-12'), planDayFor('dar-al-amira', '2026-12-19'));
+  assert.deepEqual(planDayFor('dar-al-amira', '2026-12-14'), plan[0]);
+  assert.deepEqual(planDayFor('dar-al-amira', '2026-12-18'), plan[4]);
+  assert.deepEqual(planDayFor('dar-al-amira', '2027-01-01'), plan[4]);
+  assert.match(plan[4].posts[0].headline, /جمعة/);
   assert.equal(planDayFor('pocket-pager', '2026-12-12'), undefined);
 });
 

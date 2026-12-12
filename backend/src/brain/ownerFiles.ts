@@ -1,7 +1,8 @@
 /**
  * Extra owner files next to the bot's brain (brain/<slug>.md), written outside the app (Antigravity, 2026-12-12):
  *   brain/<slug>.faq.md     questions customers really ask, each with a model answer
- *   brain/<slug>.plan.json  a 30-day plan: two posts and one reel a day, with hooks, image text, captions and scenes
+ *   brain/<slug>.plan.json  a plan of N days (7 since 2026-12-12): two posts and one reel a day, with hooks,
+ *                           image text, captions and scenes; "starts_on" is the date of its day 1, and it repeats
  * Both are optional. Read when they change, like the brain itself.
  */
 import fs from 'node:fs';
@@ -76,7 +77,7 @@ export function faqFor(slug: string | null | undefined, message: string, max = 4
     .map((x) => x.entry);
 }
 
-// ---------------------------------------------------------------- 30-day plan
+// ---------------------------------------------------------------- owner's plan
 
 export interface PlanScene {
   seconds: number;
@@ -134,13 +135,22 @@ export function parsePlan(text: string): PlanDay[] {
     .filter((d) => d.posts.length > 0 || d.reel);
 }
 
-/** The plan's day for a calendar day (the plan repeats every N days), or undefined without a plan. */
+/** The date (YYYY-MM-DD) of the plan's day 1, when the file says it: day 5 "Friday" must land on a Friday. */
+export function planStart(text: string): string | undefined {
+  const value = JSON.parse(text)?.starts_on;
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) ? value : undefined;
+}
+
+const toDayNumber = (day: string) => Math.floor(Date.parse(day) / 86_400_000);
+
+/** The plan's day for a calendar day (the plan repeats every N days from starts_on), or undefined without a plan. */
 export function planDayFor(slug: string | null | undefined, day: string): PlanDay | undefined {
   const safe = safeSlug(slug);
   if (!safe) return undefined;
-  const plan = readCached(path.join(config.brainDir, `${safe}.plan.json`), parsePlan) ?? [];
+  const file = readCached(path.join(config.brainDir, `${safe}.plan.json`), (text) => ({ days: parsePlan(text), start: planStart(text) }));
+  const plan = file?.days ?? [];
   if (plan.length === 0) return undefined;
-  const dayNumber = Math.floor(Date.parse(day) / 86_400_000);
+  const dayNumber = toDayNumber(day) - (file?.start ? toDayNumber(file.start) : 0);
   if (!Number.isFinite(dayNumber)) return undefined;
   return plan[((dayNumber % plan.length) + plan.length) % plan.length];
 }

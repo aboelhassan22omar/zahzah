@@ -7,8 +7,20 @@ import { mediaPath, sanitizeSlug, uniqueBaseName } from '../media/mediaFiles.js'
 import { publishMedia } from '../media/mediaStorage.js';
 import type { SpeechRequest, SpeechResponse } from '../types/index.js';
 
-export const TTS_VOICE = 'Kore';
+export const TTS_VOICE = 'Aoede';
 const MAX_CHARACTERS = 3000;
+const FALLBACK_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'] as const;
+
+/** Strips markdown, URLs, hashtags, and stray Latin words so reels speak pure Egyptian Arabic. */
+export function cleanArabicSpeech(text: string): string {
+  return String(text ?? '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/#[\p{L}\p{N}_]+/gu, '')
+    .replace(/[*_~`]/g, '')
+    .replace(/[A-Za-z]{2,}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /** 16-bit PCM (mono unless said otherwise, channels interleaved) in a WAV container. */
 export function pcmToWav(pcm: Buffer, sampleRate: number, channels = 1): Buffer {
@@ -105,17 +117,13 @@ export async function generateSpeech(req: SpeechRequest): Promise<SpeechResponse
   }
 }
 
-/** Female voice of the reels (a Gemini prebuilt voice). */
-export const REEL_VOICE = 'Kore';
+/** Warm Egyptian Arabic female voice for reels (Gemini free-tier prebuilt female voice). */
+export const REEL_VOICE = 'Aoede';
 
 /**
- * Spoken line for a reel: a warm Egyptian woman's voice, as a WAV. Undefined without a Gemini key
- * or when the model fails or is slow: the reel then plays its music bed alone.
- */
-/**
- * The free Gemini tier allows few speech calls a day (owner has no billing): reels take at most
- * REEL_VOICE_PER_DAY voices (default 12) and none for 6 hours after the quota answered 429.
- * Without a voice the reel keeps its music bed and captions.
+ * Spoken line for a reel: a warm, fluent Egyptian Arabic woman's voice, as a WAV.
+ * Sends pure Egyptian Arabic text (never an English instruction prefix, which TTS models
+ * would otherwise read aloud). Falls back across free-tier Gemini TTS models on rate limits.
  */
 const voiceBudget = { day: '', used: 0, pausedUntil: 0 };
 const VOICE_PAUSE_MS = 6 * 60 * 60_000;
@@ -123,31 +131,39 @@ const VOICE_PAUSE_MS = 6 * 60 * 60_000;
 function voiceAllowed(): boolean {
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
   if (voiceBudget.day !== day) Object.assign(voiceBudget, { day, used: 0 });
-  const limit = Number(process.env.REEL_VOICE_PER_DAY ?? 12);
-  return Date.now() >= voiceBudget.pausedUntil && voiceBudget.used < (Number.isFinite(limit) ? limit : 12);
+  const limit = Number(process.env.REEL_VOICE_PER_DAY ?? 30);
+  return Date.now() >= voiceBudget.pausedUntil && voiceBudget.used < (Number.isFinite(limit) ? limit : 30);
 }
 
 export async function reelVoiceover(text: string, timeoutMs = 45_000): Promise<{ wav: Buffer; model: string } | undefined> {
-  const line = String(text ?? '').replace(/[*_~`#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 600);
+  const line = cleanArabicSpeech(text).slice(0, 600);
   if (!line || !geminiEnabled()) return undefined;
   if (!voiceAllowed()) {
-    console.warn('[tts] Free-tier voice budget used up for now: the reel gets the music bed alone.');
+    console.warn('[tts] Free-tier voice budget used up for now: skipping voiceover.');
     return undefined;
   }
   voiceBudget.used += 1;
-  const model = currentGeminiModel(config.geminiTtsModel);
-  try {
-    // The instruction sets the delivery; the model speaks only the text after the colon.
-    return await synthesize(
-      `Say in a warm, confident and friendly Egyptian Arabic woman's voice, like a boutique owner presenting a new piece in a short social video: brisk and lively, short pauses between sentences: ${line}`,
-      model,
-      REEL_VOICE,
-      timeoutMs
-    );
-  } catch (error) {
-    const reason = describeError(error);
-    if (/429|quota|exhausted|rate/i.test(`${reason} ${(error as Error)?.message ?? ''}`)) voiceBudget.pausedUntil = Date.now() + VOICE_PAUSE_MS;
-    console.error(`[tts] Reel voice-over failed, using the music bed alone: ${reason}`);
-    return undefined;
+  const primary = currentGeminiModel(config.geminiTtsModel);
+  const models = [...new Set([primary, ...FALLBACK_TTS_MODELS])];
+  let allQuota = true;
+  let lastReason = '';
+  for (const model of models) {
+    try {
+      // Bare Egyptian Arabic only: never prepend English stage directions.
+      return await synthesize(line, model, REEL_VOICE, timeoutMs);
+    } catch (error) {
+      const reason = describeError(error);
+      lastReason = reason;
+      const isQuota = /429|quota|exhausted|rate/i.test(`${reason} ${(error as Error)?.message ?? ''}`);
+      console.warn(`[tts] Reel voice-over failed on ${model}: ${reason}`);
+      // Only a used-up quota moves on to the next free model; a slow or broken answer would only repeat.
+      if (!isQuota) {
+        allQuota = false;
+        break;
+      }
+    }
   }
+  if (allQuota && lastReason) voiceBudget.pausedUntil = Date.now() + VOICE_PAUSE_MS;
+  console.error(`[tts] Reel voice-over failed, the reel goes out without a voice: ${lastReason}`);
+  return undefined;
 }

@@ -91,7 +91,7 @@ export function layoutForPost(seed: number, product: ProductFacts, shots: Shot[]
  * The look of fashion posts and reels changed (2026-12-12: ad posters, story reels). Waiting posts
  * of fashion projects that still carry an older picture or video are drawn again, once per version.
  */
-const RENDERER_VERSION = 'fashion-media-v3-2026-12-12';
+const RENDERER_VERSION = 'fashion-media-v4-2026-12-12';
 
 async function redrawOutdatedFashionMedia(): Promise<void> {
   const [{ done }] = await query(`SELECT EXISTS (SELECT 1 FROM data_migrations WHERE id = $1) AS done`, [RENDERER_VERSION]);

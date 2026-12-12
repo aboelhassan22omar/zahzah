@@ -145,15 +145,18 @@ test('store pictures only from the store itself', () => {
   assert.equal(product.colours[0].back, undefined, 'a picture from another site is dropped');
 });
 
-test('WhatsApp is the only call to action, and fashion copy speaks to women', () => {
-  assert.equal(whatsappCta('كلمنا دلوقتي'), 'اطلبي على واتساب');
-  assert.equal(whatsappCta('اتصلي بينا'), 'اطلبي على واتساب');
+test('Website or WhatsApp is the call to action, no music on fashion reels, and copy speaks to women', () => {
+  assert.equal(amira.assets?.noMusic, true);
+  assert.equal(whatsappCta('كلمنا دلوقتي'), 'اطلبي من الموقع أو على واتساب');
+  assert.equal(whatsappCta('اتصلي بينا'), 'اطلبي من الموقع أو على واتساب');
+  assert.equal(whatsappCta('اطلبي من الموقع أو على واتساب'), 'اطلبي من الموقع أو على واتساب');
   assert.equal(whatsappCta('اطلبي على واتساب'), 'اطلبي على واتساب');
+  assert.equal(whatsappCta('اطلبي من الموقع'), 'اطلبي من الموقع');
   const product = copyFacts(catalog.find((p) => p.slug === 'khimar-french-mudarraj')!);
   for (let i = 0; i < 3; i += 1) {
     const draft = draftFromTemplate({ projectSlug: 'dar-al-amira', projectNameAr: 'دار الأميرة', industry: 'حجاب ونقاب', product });
     const all = JSON.stringify(draft);
-    assert.equal(draft.ctaText, 'اطلبي على واتساب');
+    assert.equal(draft.ctaText, 'اطلبي من الموقع أو على واتساب');
     assert.doesNotMatch(all, /كلمنا|تكلمنا|اتصل/);
     assert.ok(all.includes('الخمار الفرنسي المدرج'), 'names the real piece');
     assert.equal(inventsPrice(all, '430 جنيه'), false, 'only the real price');

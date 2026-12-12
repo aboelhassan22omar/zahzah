@@ -27,7 +27,8 @@
     "shipsToAllGovernorates": true,
     "source": "Store repo packages/database/prisma/default-settings.json: payment.cod.enabled = true; the active shipping zones list all 27 governorates. Re-checked at render time from <origin>/v1/catalog/settings when the store answers."
   },
-  "cta": "اطلبي على واتساب",
+  "cta": "اطلبي من الموقع أو على واتساب",
+  "noMusic": true,
   "adColours": [
     "بني", "بني غامق", "كافيه", "كافيه غامق", "كافيه فاتح", "كاكاوي", "جملي", "عودي",
     "بيج", "بيج فاتح", "كريمي", "أوف وايت",

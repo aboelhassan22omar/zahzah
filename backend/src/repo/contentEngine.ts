@@ -15,8 +15,11 @@ import { daysBetween, upcomingSeasons } from './seasons.js';
 import { countAr } from './arabic.js';
 import { addDays, cairoDay, cairoHour } from './time.js';
 
-/** Content is prepared a week ahead; beyond two weeks it would only go stale and cost money. */
-const MAX_DAYS_AHEAD = 14;
+/**
+ * Content is prepared 7 days ahead: the first run fills the week, then each day adds the day 7 days
+ * later (Saturday makes next Saturday). Same window as workflow 01's "Find Missing Days".
+ */
+const MAX_DAYS_AHEAD = 7;
 /** Later than this there is no point in filling today. */
 const LAST_HOUR_FOR_TODAY = 18;
 const MAX_VARIANT_ATTEMPTS = 5;
@@ -131,11 +134,14 @@ function copyColumns(copy: CopyGenerationResponse, isVideo: boolean) {
 
 /** Newest first. */
 async function recentTitles(projectId: string): Promise<string[]> {
-  const rows = await query(
-    'SELECT title FROM content_posts WHERE project_id = $1 ORDER BY scheduled_for DESC NULLS LAST LIMIT 30',
+  return (await recentPosts(projectId)).map((r) => r.title);
+}
+
+async function recentPosts(projectId: string): Promise<Array<{ title: string; caption: string }>> {
+  return query(
+    'SELECT title, caption FROM content_posts WHERE project_id = $1 ORDER BY scheduled_for DESC NULLS LAST LIMIT 30',
     [projectId]
   );
-  return rows.map((r) => r.title);
 }
 
 async function writeFreshCopy(
@@ -175,7 +181,7 @@ async function firstEmptyDay(projectId: string): Promise<string> {
   );
   const filled = new Set(rows.map((r) => r.day));
   const today = cairoDay();
-  for (let offset = cairoHour() < LAST_HOUR_FOR_TODAY ? 0 : 1; offset < MAX_DAYS_AHEAD; offset += 1) {
+  for (let offset = cairoHour() < LAST_HOUR_FOR_TODAY ? 0 : 1; offset <= MAX_DAYS_AHEAD; offset += 1) {
     const day = addDays(today, offset);
     if (!filled.has(day)) return day;
   }
@@ -249,7 +255,7 @@ function plannedCopy(project: Project, slot: Slot, item: PlanItem, products: Pro
     hashtags: item.hashtags,
     imagePrompt: '',
     videoScriptScenes: scenes,
-    ctaText: 'اطلبي على واتساب',
+    ctaText: 'اطلبي من الموقع أو على واتساب',
     product: copyFacts(piece),
   };
 }
@@ -259,19 +265,23 @@ async function fillDay(project: Project, day: string): Promise<string[]> {
     ...IMAGE_SLOTS.slice(0, project.dailyPostsTarget),
     ...VIDEO_SLOTS.slice(0, project.dailyVideosTarget),
   ];
-  const used = await recentTitles(project.id);
+  const recent = await recentPosts(project.id);
+  const used = recent.map((r) => r.title);
+  // A plan item is skipped only when the same text went out recently (one piece may have several items).
+  const usedCaptions = new Set(recent.map((r) => r.caption));
   const dayNumber = Math.floor(Date.parse(day) / 86_400_000);
   const copies: CopyWithProduct[] = [];
   // Fashion projects: every post is about one real piece, and the plan walks through all of them.
   const products = await projectProducts(project);
-  // The owner's 30-day plan (brain/<slug>.plan.json), when there is one: its hooks, image text and
+  // The owner's 7-day plan (brain/<slug>.plan.json), when there is one: its hooks, image text and
   // scenes go out as written, as long as the piece and its price still match the live catalogue.
   const planDay = products.length ? planDayFor(project.slug, day) : undefined;
   let planPost = 0;
   for (const [i, slot] of slots.entries()) {
     const planned = planDay && (slot.mediaType === 'short_video' ? planDay.reel : planDay.posts[planPost++]);
     const fromPlan = planned && plannedCopy(project, slot, planned, products);
-    if (fromPlan && !used.includes(fromPlan.title)) {
+    if (fromPlan && !usedCaptions.has(fromPlan.captionAr)) {
+      usedCaptions.add(fromPlan.captionAr);
       used.unshift(fromPlan.title);
       copies.push(fromPlan);
       continue;

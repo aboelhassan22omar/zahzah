@@ -4,7 +4,7 @@ Six workflows run inside the `growth-command-workflows` container (n8n 3.4.1, ht
 
 | File | Dashboard id | Starts | What it does |
 | --- | --- | --- | --- |
-| `01-daily-content-autopost.json` | `wf-01` | 10:00, 15:00, 20:00 daily. `POST /webhook/orbit-run-content` | Publishes approved posts that are due. Then asks the backend for missing days until today + 6 is covered, at most 2 days per run. |
+| `01-daily-content-autopost.json` | `wf-01` | 10:00, 15:00, 20:00 daily. `POST /webhook/orbit-run-content` | Publishes approved posts that are due. Then asks the backend for missing days until today + 7 is covered (each day adds the day a week later), at most 2 days per run. |
 | `02-social-and-ads-metrics-sync.json` | `wf-02` | Every 6 hours. `POST /webhook/orbit-run-metrics` | Reads each project's own Facebook, Instagram and TikTok numbers, plus the ad campaigns. |
 | `03-whatsapp-24-7-autoresponder.json` | `wf-03` | `GET` and `POST /webhook/whatsapp` | Answers customers after a human typing delay, saves the lead, alerts the owner. |
 | `04-comment-to-dm-and-weekly-digest.json` | `wf-04` | Fridays 21:00. `POST /webhook/orbit-run-digest`. `GET` and `POST /webhook/social-comments` | Sends the weekly report as text and voice note. Answers price comments with the public EGP price and a private message. |

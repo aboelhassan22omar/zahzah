@@ -237,8 +237,8 @@ function fashionAngles({ en, ar }: Names, product: ProductCopyFacts | undefined)
     {
       title: `${piece} من ${ar}`,
       headlineAr: piece,
-      captionAr: [`${piece} من ${ar}. ${materialLine}`.trim(), colours && `${colours}${someColours ? `، منهم ${someColours}` : ''}.`, 'ابعتيلنا على واتساب وإحنا نساعدك تختاري اللون اللي يليق عليكي.'].filter(Boolean).join('\n'),
-      captionEn: `${en}: ${product?.nameAr ?? 'our new piece'}. Message us on WhatsApp to choose your colour.`,
+      captionAr: [`${piece} من ${ar}. ${materialLine}`.trim(), colours && `${colours}${someColours ? `، منهم ${someColours}` : ''}.`, 'اطلبي دلوقتي من الموقع أو على واتساب وإحنا نساعدك تختاري اللون اللي يليق عليكي.'].filter(Boolean).join('\n'),
+      captionEn: `${en}: ${product?.nameAr ?? 'our new piece'}. Order from our store or on WhatsApp.`,
       hashtags: [tag, '#حجاب', '#خمار', '#محجبات_مصر'],
       imagePrompt: 'Real studio photo of the product from the catalogue (no generated garment).',
       beats: [
@@ -265,8 +265,8 @@ function fashionAngles({ en, ar }: Names, product: ProductCopyFacts | undefined)
     {
       title: `${piece} لكل يوم`,
       headlineAr: 'أناقة هادية لكل مشوار',
-      captionAr: [`للشغل والجامعة والخروج: ${piece} بيتلبس بسهولة ويفضل مظبوط طول اليوم.`, material && `الخامة: ${material}.`, 'اطلبي على واتساب، وإحنا معاكي لحد ما يوصلك.'].filter(Boolean).join('\n'),
-      captionEn: `For work, university and going out: ${product?.nameAr ?? 'this piece'}. Order on WhatsApp.`,
+      captionAr: [`للشغل والجامعة والخروج: ${piece} بيتلبس بسهولة ويفضل مظبوط طول اليوم.`, material && `الخامة: ${material}.`, 'اطلبي من الموقع أو على واتساب، وإحنا معاكي لحد ما يوصلك.'].filter(Boolean).join('\n'),
+      captionEn: `For work, university and going out: ${product?.nameAr ?? 'this piece'}. Order from the store or on WhatsApp.`,
       hashtags: [tag, '#لبس_محتشم', '#حجاب_عملي', '#محجبات'],
       imagePrompt: 'Real catalogue photo of the piece, front and back.',
       beats: [
@@ -353,7 +353,7 @@ export function draftFromTemplate(
     : isCoffee
       ? ['اطلب على واتساب', 'Order on WhatsApp']
       : isFashion
-        ? ['اطلبي على واتساب', 'Order on WhatsApp']
+        ? ['اطلبي من الموقع أو على واتساب', 'Order from the store or on WhatsApp']
         : ['راسلنا على واتساب', 'Message us on WhatsApp'];
   // Fashion: the reel opens on a hook from the library, then her desire, then the piece's facts.
   const opener = isFashion ? fashionHook(position, `${req.product?.nameAr ?? ''} ${req.product?.category ?? ''}`) : undefined;

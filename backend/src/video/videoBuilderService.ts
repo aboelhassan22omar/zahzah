@@ -193,8 +193,8 @@ export interface ReelExtras {
 }
 
 interface ReelAudio {
-  /** Music bed WAV as long as the reel. */
-  bed: string;
+  /** Music bed WAV as long as the reel (omitted when noMusic is true). */
+  bed?: string;
   /** Voice-over WAV, starting after `voiceDelay` seconds. */
   voice?: string;
   voiceDelay?: number;
@@ -253,20 +253,30 @@ function buildFfmpegArgs(
     `[${last}]format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,` +
       'ass=overlay.ass:fontsdir=fonts:shaping=complex,format=yuv420p[v]'
   );
-  // Never silent: the music bed, and the voice over it (the bed steps back while she speaks).
-  extraInputs.push('-i', audio.bed);
-  const bed = extra;
-  extra += 1;
-  if (audio.voice) {
+  if (audio.bed) {
+    extraInputs.push('-i', audio.bed);
+    const bed = extra;
+    extra += 1;
+    if (audio.voice) {
+      extraInputs.push('-i', audio.voice);
+      const delay = Math.round((audio.voiceDelay ?? 0.5) * 1000);
+      chains.push(
+        `[${bed}:a]aresample=48000,volume=0.5[bed]`,
+        `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.15[voice]`,
+        `[bed][voice]amix=inputs=2:duration=first:normalize=0,afade=t=out:st=${Math.max(0, total - 0.6).toFixed(3)}:d=0.6[a]`
+      );
+    } else {
+      chains.push(`[${bed}:a]aresample=48000[a]`);
+    }
+  } else if (audio.voice) {
     extraInputs.push('-i', audio.voice);
-    const delay = Math.round((audio.voiceDelay ?? 0.5) * 1000);
+    const delay = Math.round((audio.voiceDelay ?? 0.35) * 1000);
     chains.push(
-      `[${bed}:a]aresample=48000,volume=0.5[bed]`,
-      `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.15[voice]`,
-      `[bed][voice]amix=inputs=2:duration=first:normalize=0,afade=t=out:st=${Math.max(0, total - 0.6).toFixed(3)}:d=0.6[a]`
+      `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.95,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
     );
   } else {
-    chains.push(`[${bed}:a]aresample=48000[a]`);
+    extraInputs.push('-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo:d=${total.toFixed(3)}`);
+    chains.push(`[${extra}:a]aresample=48000[a]`);
   }
   return [
     ...inputs.flatMap((file) => ['-protocol_whitelist', 'file,pipe', '-i', file]),
@@ -289,14 +299,17 @@ async function textFreeImage(filePath: string): Promise<string | undefined> {
   return fs.access(clean).then(() => clean, () => undefined);
 }
 
-/** Writes the voice-over (when there is one) and a music bed of `total` seconds into `dir`. */
-async function prepareAudio(dir: string, total: number, seed: string, voice?: Buffer): Promise<ReelAudio> {
-  const bed = path.join(dir, 'bed.wav');
-  await fs.writeFile(bed, musicBedWav(total, seed));
+/** Writes the voice-over (when there is one) and optional music bed of `total` seconds into `dir`. */
+async function prepareAudio(dir: string, total: number, seed: string, voice?: Buffer, noMusic = false): Promise<ReelAudio> {
+  let bed: string | undefined;
+  if (!noMusic) {
+    bed = path.join(dir, 'bed.wav');
+    await fs.writeFile(bed, musicBedWav(total, seed));
+  }
   if (!voice) return { bed };
   const file = path.join(dir, 'voice.wav');
   await fs.writeFile(file, voice);
-  return { bed, voice: file, voiceDelay: 0.5 };
+  return { bed, voice: file, voiceDelay: 0.35 };
 }
 
 export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Promise<VideoBuildResponse> {
@@ -433,10 +446,11 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
     remotionProps.durationInFrames = Math.round(total * FPS);
   }
   if (voiceSec > total) console.warn(`[video] The voice-over (${voiceSec.toFixed(1)} s) is longer than the reel; its end is cut.`);
+  const noMusic = Boolean(fashion && (fashion.kit.assets?.noMusic ?? true));
   try {
     await renderQueue(() =>
       withRenderDir(async (dir) => {
-        const audio = await prepareAudio(dir, total, `${slug}|${req.title}`, voice?.wav);
+        const audio = await prepareAudio(dir, total, `${slug}|${req.title}`, voice?.wav, noMusic);
         if (fashion && story && storySeconds) {
           try {
             args = await renderStoryReel(
@@ -456,8 +470,10 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
             await fs.rm(outputPath, { force: true }).catch(() => undefined);
             seconds = stretchScenes(fashionScenes, Math.min(MAX_REEL_SEC, total), FPS);
             total = seconds.reduce((sum, value) => sum + value, 0) + endSeconds;
-            audio.bed = path.join(dir, 'bed.wav');
-            await fs.writeFile(audio.bed, musicBedWav(total, `${slug}|${req.title}`));
+            if (!noMusic) {
+              audio.bed = path.join(dir, 'bed.wav');
+              await fs.writeFile(audio.bed, musicBedWav(total, `${slug}|${req.title}`));
+            }
           }
         }
         if (fashion) {
@@ -553,7 +569,7 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
     notes:
       `Rendered a ${total.toFixed(1)} s 1080x1920 MP4 in ${((Date.now() - startedAt) / 1000).toFixed(1)} s ` +
       `(${fashion ? `${renderer === 'story' ? 'story reel' : 'slideshow'} of real photos of ${fashion.product.slug}` : photos.length > 0 ? 'supplied images' : 'drawn scenes'}, ` +
-      `${voice ? `voice-over (${voice.model}, ${voiceSec.toFixed(1)} s) over a music bed` : 'music bed'}, ${storage} storage).`,
+      `${voice ? `voice-over (${voice.model}, ${voiceSec.toFixed(1)} s)${noMusic ? ', no music' : ' over a music bed'}` : noMusic ? 'silent (no music)' : 'music bed'}, ${storage} storage).`,
   });
 }
 

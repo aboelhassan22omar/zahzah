@@ -289,10 +289,10 @@ function frame(ctx: Ctx, aspect: AspectRatio): { top: number; bottom: number; si
 
 const landscape = (aspect: AspectRatio) => aspect === '1:1' || aspect === '16:9';
 
-/** WhatsApp is the only way to order (owner): any other call to action, or a call word, is replaced. */
-export function whatsappCta(cta: string | undefined, fallback = 'اطلبي على واتساب'): string {
-  const text = cleanDisplayText(cta, 30);
-  return text && /واتساب/.test(text) && !/كلم|اتصل|كال|تليفون|رن/.test(text) ? text : fallback;
+/** Website or WhatsApp ordering only (owner): phone call words are rejected and replaced. */
+export function whatsappCta(cta: string | undefined, fallback = 'اطلبي من الموقع أو على واتساب'): string {
+  const text = cleanDisplayText(cta, 36);
+  return text && /(واتساب|الموقع)/.test(text) && !/كلم|اتصل|كال|تليفون|رن/.test(text) ? text : fallback;
 }
 
 function ctaText(input: FashionPosterInput): string {

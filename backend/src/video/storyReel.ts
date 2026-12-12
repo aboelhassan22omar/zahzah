@@ -23,7 +23,7 @@ export const STORY_W = 1080;
 export const STORY_H = 1920;
 export const STORY_FPS = 30;
 export const STORY_MIN_SEC = 15;
-export const STORY_MAX_SEC = 30;
+export const STORY_MAX_SEC = 35;
 
 export interface StoryCopy {
   /** First on-screen line (copy scene 1, or the post's headline). */
@@ -139,13 +139,13 @@ export function storyVoiceText(plan: StoryPlan): string {
 }
 
 /**
- * How much faster the voice plays so the reel keeps its natural pace (about 20 to 25 s): up to 1.3x,
- * which still sounds natural; a longer voice stretches the scenes instead.
+ * Keep the voice natural without rushing or distortion: allow at most a tiny 1.06x adjustment,
+ * and let the scene durations expand to match the real voice length.
  */
 export function voiceTempo(plan: StoryPlan, voiceSec: number): number {
   const natural = plan.scenes.reduce((sum, scene) => sum + scene.seconds, 0);
   if (voiceSec <= 0) return 1;
-  return Math.min(1.3, Math.max(1, voiceSec / Math.max(1, natural - 0.9)));
+  return Math.min(1.06, Math.max(1, voiceSec / Math.max(1, natural + 2)));
 }
 
 /**
@@ -155,9 +155,17 @@ export function voiceTempo(plan: StoryPlan, voiceSec: number): number {
 export function timeStory(plan: StoryPlan, voiceSec = 0, lead = 0.35): number[] {
   const letters = plan.scenes.map((scene) => Math.max(6, [...scene.caption.replace(/\s/g, '')].length));
   const allLetters = letters.reduce((a, b) => a + b, 0);
-  let seconds = plan.scenes.map((scene, i) =>
-    Math.max(scene.seconds, voiceSec > 0 ? (voiceSec * letters[i]) / allLetters + (i === 0 ? lead : 0) + 0.25 : 0)
-  );
+  if (voiceSec > 0) {
+    // Sync scene durations directly to the real spoken audio so captions and visuals never drift ahead or trail in silence.
+    const tail = 0.8;
+    const target = Math.min(STORY_MAX_SEC, Math.max(STORY_MIN_SEC, voiceSec + lead + tail));
+    const body = Math.max(1, target - lead - tail);
+    const seconds = plan.scenes.map((_, i) =>
+      (body * letters[i]) / allLetters + (i === 0 ? lead : 0) + (i === plan.scenes.length - 1 ? tail : 0)
+    );
+    return seconds.map((s) => Math.max(1.2, Math.round(s * STORY_FPS) / STORY_FPS));
+  }
+  let seconds = plan.scenes.map((scene) => scene.seconds);
   const total = seconds.reduce((a, b) => a + b, 0);
   const target = Math.min(STORY_MAX_SEC, Math.max(STORY_MIN_SEC, total));
   seconds = seconds.map((s) => (s * target) / total);
@@ -212,11 +220,11 @@ export async function renderCard(dir: string, name: string, spec: CardSpec): Pro
       '-filter_complex',
       [
         `[1:v]scale=${even(w * zoom)}:${even(h * zoom)}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}:(iw-ow)*${fx}:(ih-oh)*${fy},setsar=1,format=rgba[p]`,
-        `[2:v]format=rgb24,ass=${name}-in.ass,format=gray[mi]`,
+        `[2:v]format=rgb24,ass=${name}-in.ass:fontsdir=fonts,format=gray[mi]`,
         '[p][mi]alphamerge[pa]',
         `[0:v]format=rgba[rim]`,
         `[rim][pa]overlay=${r}:${r}:format=auto,format=rgba[c]`,
-        `[3:v]format=rgb24,ass=${name}-out.ass,format=gray[mo]`,
+        `[3:v]format=rgb24,ass=${name}-out.ass:fontsdir=fonts,format=gray[mo]`,
         '[c][mo]alphamerge,format=rgba[o]',
       ].join(';'),
       '-map', '[o]', '-frames:v', '1', '-update', '1', file,
@@ -479,7 +487,8 @@ export function storyFfmpegArgs(params: {
   layers: Layer[];
   total: number;
   output: string;
-  bed: string;
+  /** Optional music bed WAV; omitted when the brand forbids music (noMusic). */
+  bed?: string;
   voice?: string;
   voiceDelay?: number;
   /** Speeds the voice up (atempo, pitch kept), 1 = as spoken. */
@@ -525,19 +534,32 @@ export function storyFfmpegArgs(params: {
   chains.push(`[${last}]format=yuv420p,ass=over.ass:fontsdir=fonts:shaping=complex,format=yuv420p[v]`);
 
   let next = params.layers.length + 1;
-  inputs.push('-i', params.bed);
-  const bed = next;
-  next += 1;
-  if (params.voice) {
+  if (params.bed) {
+    inputs.push('-i', params.bed);
+    const bed = next;
+    next += 1;
+    if (params.voice) {
+      inputs.push('-i', params.voice);
+      const delay = Math.round((params.voiceDelay ?? 0.35) * 1000);
+      chains.push(
+        `[${bed}:a]aresample=48000,volume=0.32[bed]`,
+        `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.0[voice]`,
+        `[bed][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.9,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`
+      );
+    } else {
+      chains.push(`[${bed}:a]aresample=48000,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`);
+    }
+  } else if (params.voice) {
+    // Voice-only reel (zero music): pad with clean silence to the full reel length.
     inputs.push('-i', params.voice);
     const delay = Math.round((params.voiceDelay ?? 0.35) * 1000);
     chains.push(
-      `[${bed}:a]aresample=48000,volume=0.32[bed]`,
-      `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.0[voice]`,
-      `[bed][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.9,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`
+      `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.95,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
     );
   } else {
-    chains.push(`[${bed}:a]aresample=48000,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`);
+    // Silent stereo track when neither music nor voice is used (valid AAC for social platforms).
+    inputs.push('-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo:d=${total.toFixed(3)}`);
+    chains.push(`[${next}:a]aresample=48000[a]`);
   }
   return [
     ...inputs,
@@ -560,7 +582,7 @@ export async function renderStoryReel(
   plan: StoryPlan,
   seconds: number[],
   output: string,
-  audio: { bed: string; voice?: string; voiceDelay?: number; voiceTempo?: number },
+  audio: { bed?: string; voice?: string; voiceDelay?: number; voiceTempo?: number },
   timeoutMs: number
 ): Promise<string[]> {
   const p = fashionPalette(input.kit);

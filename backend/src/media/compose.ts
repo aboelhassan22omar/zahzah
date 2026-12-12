@@ -80,7 +80,7 @@ export function stillFilterGraph(spec: StillSpec): { inputs: string[]; graph: st
     chains.push(
       `[${photo}:v]scale=${even(box.w * zoom)}:${even(box.h * zoom)}:force_original_aspect_ratio=increase:flags=lanczos,` +
         `crop=${box.w}:${box.h}:(iw-ow)*${fx}:(ih-oh)*${fy},setsar=1,format=rgba[p${i}]`,
-      `[${mask}:v]format=rgb24,ass=mask${i}.ass,format=gray[m${i}]`,
+      `[${mask}:v]format=rgb24,ass=mask${i}.ass:fontsdir=fonts,format=gray[m${i}]`,
       `[p${i}][m${i}]alphamerge[pm${i}]`,
       `[${last}][pm${i}]overlay=${box.x}:${box.y}:format=auto[bg${i + 1}]`
     );

@@ -64,8 +64,10 @@ export interface BrandAssets {
   logo: { onDark?: string; onLight?: string; aspect: number };
   /** The brand's own shop. Promises are only printed when true. */
   store?: { origin: string; cashOnDelivery: boolean; shipsToAllGovernorates: boolean };
-  /** The one call to action: WhatsApp. */
+  /** Call to action (website or WhatsApp; no phone call wording). */
   cta: string;
+  /** True when the brand forbids background music in videos (voice-only reels). */
+  noMusic: boolean;
   /** Absolute path of the baked catalogue (catalog.json). */
   catalogFile?: string;
   /**
@@ -134,7 +136,8 @@ function readBrandAssets(slug: string): BrandAssets | null {
     store: store
       ? { origin: store, cashOnDelivery: raw.store.cashOnDelivery === true, shipsToAllGovernorates: raw.store.shipsToAllGovernorates === true }
       : undefined,
-    cta: cleanDisplayText(raw.cta, 40) || 'اطلبي على واتساب',
+    cta: cleanDisplayText(raw.cta, 40) || 'اطلبي من الموقع أو على واتساب',
+    noMusic: raw.noMusic === true || raw.vertical === 'modest-fashion',
     catalogFile: file(raw.catalog),
     adColours: Array.isArray(raw.adColours)
       ? raw.adColours.filter((name: unknown): name is string => typeof name === 'string' && name.trim() !== '').map((name: string) => name.trim())
