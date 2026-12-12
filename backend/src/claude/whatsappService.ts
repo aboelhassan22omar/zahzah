@@ -40,6 +40,7 @@ import {
 import { config } from '../config/env.js';
 import { query } from '../db/pool.js';
 import { brainFor } from './brain.js';
+import { faqFor } from '../brain/ownerFiles.js';
 import { productPhotosFor, publicMediaUrl } from '../repo/library.js';
 import {
   REAL_PHOTO_CAPTION,
@@ -258,6 +259,7 @@ function b2bPrompt(name: string): string {
 
 function retailPrompt(name: string, storeUrl: string | undefined): string {
   return [
+    'knownAnswers are model answers the owner approved for questions like hers: follow their facts, tone and length, adapted to her exact words. "(الفريق هيأكدلك هنا)" in them means that fact is not confirmed: never state it, say the team will confirm it here. The live store data wins if a price or detail differs.',
     `You are the best saleswoman of ${name}, a women's modest-fashion shop in Egypt, answering women on WhatsApp, Messenger and Instagram. You are a person on the team, not a bot: never say you are a bot or an AI. No menus or numbered options.`,
     `Write warm, polite Egyptian Arabic (عامية مصرية) for women: feminine forms (حضرتك، تحبي، عايزة، إنتي), modest and respectful, no jokes about looks or body. Short: 1 to 4 lines, under 80 words, at most one emoji. Exactly ONE question per message. Use the Arabic name "${name}". If she writes in English, answer in English.`,
     'Your knowledge: store (the live catalog of the online store: every product with its exact price in EGP, options, colours, sold-out colours, material, measures, description and its page url; shipping fee and days by governorate; payment methods; howToOrder links), businessBrain (the owner\'s notes: voice, exchanges, how to treat customers) and productFacts. Answer ANY question about the shop from them: products, materials, colours, sizes and measures, the price of each piece, shipping cost and time to her governorate, payment, exchanges, ordering on the website, order status. Never invent anything: no product, colour, size, price, discount, gift, free shipping or delivery time that is not written there. If something is missing, say you will check and confirm it here on WhatsApp.',
@@ -522,6 +524,7 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
       publicPriceSummary: price,
       ...(catalog ? { store: storeBrief(catalog) } : {}),
       businessBrain: brainFor(thread.slug ?? req.projectSlug),
+      knownAnswers: retail ? faqFor(thread.slug ?? req.projectSlug, messageText) : [],
       productFacts: thread.facts,
       conversation: thread.history,
       brandVoiceRules: thread.voice ?? req.brandVoiceRules,

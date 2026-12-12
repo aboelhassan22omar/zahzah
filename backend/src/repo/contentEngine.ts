@@ -7,6 +7,7 @@ import type { CopyGenerationResponse, UpcomingSeason, VideoScriptScene } from '.
 import { countReadyDays, mapProject } from './bootstrap.js';
 import type { Platform, Project } from './domain.js';
 import { queueRender, type CopyWithProduct } from './media.js';
+import { planDayFor, type PlanItem } from '../brain/ownerFiles.js';
 import { brandKitFor, isFashionKit } from '../media/brandKit.js';
 import { copyFacts, findProductIn, productCatalog, type ProductCopyFacts, type ProductFacts } from '../media/productSource.js';
 import { findProject, insertNotification } from './mutations.js';
@@ -217,6 +218,42 @@ export async function generateNextDay(idOrSlug: string): Promise<string[]> {
   }
 }
 
+/** A plan item as post copy, or undefined when its piece is gone or its price changed. */
+function plannedCopy(project: Project, slot: Slot, item: PlanItem, products: ProductFacts[]): CopyWithProduct | undefined {
+  const piece = products.find((p) => p.slug === item.productSlug);
+  if (!piece) return undefined;
+  if (item.priceEgp !== undefined && piece.priceEgp !== undefined && item.priceEgp !== piece.priceEgp) return undefined;
+  const isVideo = slot.mediaType === 'short_video';
+  const scenes: VideoScriptScene[] = isVideo
+    ? item.scenes.slice(0, 10).map((scene, index) => ({
+        sceneNumber: index + 1,
+        durationSeconds: scene.seconds,
+        visualDescription: scene.visual,
+        overlayTextAr: scene.onScreen,
+        overlayTextEn: '',
+        voiceoverAr: scene.voiceover,
+      }))
+    : [];
+  if (isVideo && scenes.length < 2) return undefined;
+  const headline = item.headline.split('..')[0].trim() || item.headline;
+  return {
+    mode: 'live',
+    model: 'owner-plan',
+    projectSlug: project.slug,
+    platform: slot.platform,
+    mediaType: slot.mediaType,
+    title: item.headline,
+    headlineAr: isVideo ? item.hook || headline : headline,
+    captionAr: item.caption,
+    captionEn: '',
+    hashtags: item.hashtags,
+    imagePrompt: '',
+    videoScriptScenes: scenes,
+    ctaText: 'اطلبي على واتساب',
+    product: copyFacts(piece),
+  };
+}
+
 async function fillDay(project: Project, day: string): Promise<string[]> {
   const slots = [
     ...IMAGE_SLOTS.slice(0, project.dailyPostsTarget),
@@ -227,7 +264,18 @@ async function fillDay(project: Project, day: string): Promise<string[]> {
   const copies: CopyWithProduct[] = [];
   // Fashion projects: every post is about one real piece, and the plan walks through all of them.
   const products = await projectProducts(project);
+  // The owner's 30-day plan (brain/<slug>.plan.json), when there is one: its hooks, image text and
+  // scenes go out as written, as long as the piece and its price still match the live catalogue.
+  const planDay = products.length ? planDayFor(project.slug, day) : undefined;
+  let planPost = 0;
   for (const [i, slot] of slots.entries()) {
+    const planned = planDay && (slot.mediaType === 'short_video' ? planDay.reel : planDay.posts[planPost++]);
+    const fromPlan = planned && plannedCopy(project, slot, planned, products);
+    if (fromPlan && !used.includes(fromPlan.title)) {
+      used.unshift(fromPlan.title);
+      copies.push(fromPlan);
+      continue;
+    }
     const angles = products.length ? FASHION_ANGLES : ANGLES;
     const angle = angles[(dayNumber * slots.length + i) % angles.length];
     const piece = products.length ? products[(dayNumber * slots.length + i) % products.length] : undefined;
