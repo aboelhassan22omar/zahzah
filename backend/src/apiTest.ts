@@ -111,7 +111,7 @@ const state = async () => (await call<BootstrapState>('GET', '/api/bootstrap')).
 
 const STATE_KEYS = [
   'owner', 'projects', 'snapshots', 'campaigns', 'leads', 'posts', 'workflows', 'workflowRuns',
-  'notifications', 'competitors', 'weeklyReports', 'buyerActions', 'library', 'rollingBufferDaysReady',
+  'notifications', 'competitors', 'weeklyReports', 'buyerActions', 'library', 'rollingBufferDaysReady', 'storeOrders', 'competitorRadar',
 ];
 const MISSING_ID = '99999999-9999-4999-8999-999999999999';
 
@@ -432,7 +432,7 @@ test('create a project: slug, defaults, first queue day, no invented metrics', a
   const project = s.projects.find((p) => p.id === s.createdProjectId)!;
   assert.equal(project.slug, 'koshary-lab');
   assert.equal(project.dealAlertPhone, '+201001112223');
-  assert.equal(project.escalationPhone, '+20 100 555 0199');
+  assert.equal(project.escalationPhone, '+201005550199');
   assert.equal(project.publicPriceSummary, undefined);
   assert.equal(s.posts.filter((p) => p.projectId === project.id).length, 1);
   assert.equal(s.snapshots.filter((x) => x.projectId === project.id).length, 0);
