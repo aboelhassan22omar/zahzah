@@ -429,19 +429,10 @@ export async function buildStory(
       brandMark(b, input.kit, p, start, end);
       animPill(b.over, { text: name, x: 540, y: 330, em: 34, weight: display, fill: raised, color: p.goldSoft, outline: p.goldSoft, maxWidth: 900 }, { ...span, enter: 'rise' });
       const price = Math.round(input.product.priceEgp ?? 0);
-      // Counts up, then holds.
-      const steps = 14;
-      const countSec = 0.8;
-      for (let i = 1; i <= steps; i += 1) {
-        const value = i === steps ? price : Math.round(price * (1 - Math.pow(1 - i / steps, 3)));
-        const s = start + 0.2 + (countSec * (i - 1)) / steps;
-        const e = i === steps ? end : start + 0.2 + (countSec * i) / steps;
-        const anim: TextAnim = { start: s, end: e, enter: 'none', fadeOut: i === steps ? 0.25 : 0 };
-        if (i === steps) {
-          animText(b.over, { text: String(value), x: 540, y: 820, em: 330, weight: 'bold', color: p.goldSoft, opacity: 0.55, blur: 26 }, { ...anim, layer: 1 });
-        }
-        animText(b.over, { text: String(value), x: 540, y: 820, em: 330, weight: 'bold', color: p.goldSoft }, anim);
-      }
+      // Only the real price ever shows (a count-up flashed wrong prices on paused frames): it pops in and holds.
+      const anim: TextAnim = { start: start + 0.2, end, enter: 'pop', fadeOut: 0.25 };
+      animText(b.over, { text: String(price), x: 540, y: 820, em: 330, weight: 'bold', color: p.goldSoft, opacity: 0.55, blur: 26 }, { ...anim, layer: 1 });
+      animText(b.over, { text: String(price), x: 540, y: 820, em: 330, weight: 'bold', color: p.goldSoft }, anim);
       animText(b.over, { text: 'جنيه', x: 540, y: 1060, em: 92, weight: 'bold', color: p.paper }, { ...span, enter: 'rise', delay: 0.4 });
       const promises = promiseList(input.promises).filter((item) => item.icon !== 'quality');
       promises.forEach((item, i) => {
