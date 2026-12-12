@@ -8,7 +8,7 @@
  */
 
 /** The call to action, on screen and spoken. */
-export const ORDER_CTA = 'اطلبي من الموقع أو ابعتيلنا على واتساب';
+export const ORDER_CTA = 'اطلبي من الموقع أو تواصلي معانا على واتساب';
 
 const LETTER = '\\p{L}';
 /** Any payment wording: cash on delivery, "الدفع", "كاش", cash, COD. */
@@ -88,4 +88,35 @@ export function egyptianNumber(value: number): string {
 /** The price as she hears it: «بتلتمية وخمسين جنيه». */
 export function spokenPrice(egp: number): string {
   return `ب${egyptianNumber(egp)} جنيه`;
+}
+
+/**
+ * A price in a spoken line: «وسعره ...», «السعر», «بـ350 جنيه», «بتلتمية وخمسين جنيه». A plain count
+ * («متوفر بـ29 لون») is not a price.
+ */
+const SPOKEN_PRICE = /(?:^|[^\p{L}])(?:و?(?:ب|بـ)?سعر(?:ه|ها|هم)?|السعر|بكام|جنيه|جنيهات|ج\.م|EGP)(?![\p{L}])/iu;
+
+export function mentionsPrice(text: string | undefined | null): boolean {
+  return SPOKEN_PRICE.test(String(text ?? ''));
+}
+
+/**
+ * A voice-over line without its price (owner, 2026-12-12): the price is shown on screen, never said.
+ * Every sentence that names a price or a number goes; the rest of the line stays.
+ */
+export function withoutSpokenPrice(text: string): string {
+  if (!mentionsPrice(text)) return text;
+  return text
+    .split(/(?<=[.!؟?])\s+/u)
+    .map((sentence) => {
+      if (!mentionsPrice(sentence)) return sentence;
+      // «متوفر بألوان هادية، وسعره 350 جنيه.» keeps «متوفر بألوان هادية.»
+      const clauses = sentence.split(/\s*[،,]\s*/u).filter((clause) => !mentionsPrice(clause));
+      if (!clauses.length) return '';
+      const joined = clauses.join('، ').replace(/[.!؟?]*$/u, '');
+      return `${joined}${/[؟?]\s*$/u.test(sentence) ? '؟' : '.'}`;
+    })
+    .filter(Boolean)
+    .join(' ')
+    .trim();
 }

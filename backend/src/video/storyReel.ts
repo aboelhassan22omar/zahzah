@@ -3,7 +3,8 @@
  * stage with drifting gold light, a small pill tag, a big two-line headline with one gold word, the
  * real piece in an arched frame that pops in and breathes, floating badges, and a caption bar whose
  * current word sits in a gold box. Scene by scene: hook -> desire -> the brand and the piece -> its
- * calm colours -> the fabric -> the real price, said out loud -> «اطلبي من الموقع أو ابعتيلنا على واتساب». One voice, one take.
+ * calm colours -> the fabric -> the real price, on screen only (a silent beat: the voice never says it) ->
+ * «اطلبي من الموقع أو تواصلي معانا على واتساب», spoken last and on the button. One voice, one take.
  *
  * One FFmpeg process, no browser: the photo cards are RGBA stills moved and zoomed with expressions,
  * every word and shape is an animated libass event. It fits the backend's 768 MB container.
@@ -15,10 +16,10 @@ import { fashionPalette, type BrandKit, type BrandPalette } from '../media/brand
 import { arch, displayName, promiseList, whatsappCta, type Promises } from '../media/fashionPoster.js';
 import { runFfmpeg } from '../media/ffmpeg.js';
 import { animPill, animShape, animText, glow, highlightWord, karaokeCaptions, withHighlight, type TextAnim } from '../media/motion.js';
-import { colourCountLabel, type ProductFacts, type Shot } from '../media/productSource.js';
+import { colourCountLabel, findProductIn, type ProductFacts, type Shot } from '../media/productSource.js';
 import { cleanDisplayText, fitText } from '../media/textLayout.js';
 import { fashionHook } from '../claude/copyTemplates.js';
-import { spokenPrice, withoutPayment } from '../media/adRules.js';
+import { mentionsPrice, withoutPayment, withoutSpokenPrice } from '../media/adRules.js';
 
 export const STORY_W = 1080;
 export const STORY_H = 1920;
@@ -55,7 +56,7 @@ export interface StoryScene {
   headline?: string;
   /** The caption bar: what she says, as written on screen. */
   caption: string;
-  /** What she says when it is written differently on screen (the price in words). */
+  /** What she says when it differs from the caption; '' = a silent scene (the price: shown, never said). */
   say?: string;
   /** Natural length in seconds. */
   seconds: number;
@@ -88,12 +89,16 @@ export function planStory(input: StoryReelInput): StoryPlan {
   const brand = input.kit.assets?.nameAr ?? input.kit.name;
   const library = fashionHook(input.seed, `${product.nameAr} ${product.category ?? ''}`);
   // A product name alone is no hook: the library opens instead, and the name comes with the reveal.
+  // A line that names the piece, its price or a number would repeat the reveal or say the price: the
+  // library line stands in for it, so no line is said or shown twice (owner, 2026-12-12).
+  const namesPiece = (v: string) => Boolean(findProductIn(v, [product])) || v.includes(brand);
+  const usable = (v: string) => Boolean(v) && !namesPiece(v) && !mentionsPrice(v);
   const given = clean(withoutPayment(input.copy?.hook ?? ''));
-  const plain = (v: string) => v.replace(/[^\p{L}\p{N}]/gu, '');
-  const hook = given && plain(given) !== plain(name) && plain(given) !== plain(product.nameAr) ? given : library.hook;
+  const hook = usable(given) ? given : library.hook;
   const desireText = clean(withoutPayment(input.copy?.desire ?? ''));
-  const desire = desireText && desireText !== hook ? desireText : library.desire;
-  const voice = (input.copy?.voice ?? []).map((line) => clean(withoutPayment(line), 120)).filter(Boolean);
+  const desire = usable(desireText) && desireText !== hook ? desireText : library.desire;
+  const voice = (input.copy?.voice ?? []).map((line) => clean(withoutSpokenPrice(withoutPayment(line)), 120));
+  const voiceFor = (i: number, fallback: string) => (usable(voice[i] ?? '') && voice[i] !== voice[i - 1] ? voice[i] : fallback);
   const material = clean(product.material ?? product.fabric, 50);
   const front = fronts(input.shots);
   const hero = front[0] ?? input.shots[0];
@@ -104,10 +109,10 @@ export function planStory(input: StoryReelInput): StoryPlan {
   const cta = whatsappCta(input.cta, input.kit.assets?.cta);
 
   // One flowing pitch in short spoken sentences (owner, 2026-12-12): hook, desire, the piece, its
-  // colours and fabric, the real price said out loud, and the call to action. Never payment.
+  // colours and fabric, the real price on screen only, and the call to action said last. Never payment.
   const scenes: StoryScene[] = [
-    { kind: 'hook', headline: hook, caption: voice[0] || hook, seconds: 2.8, shots: [hero] },
-    { kind: 'desire', headline: desire, caption: voice[1] || desire, seconds: 2.8, shots: [hero] },
+    { kind: 'hook', headline: hook, caption: voiceFor(0, hook), seconds: 2.8, shots: [hero] },
+    { kind: 'desire', headline: desire, caption: voiceFor(1, desire), seconds: 2.8, shots: [hero] },
     { kind: 'reveal', caption: `ده ${name} من ${brand}`, seconds: 3, shots: [] },
   ];
   if (colourShots.length >= 2) {
@@ -129,21 +134,27 @@ export function planStory(input: StoryReelInput): StoryPlan {
     });
   }
   if (price) {
-    scenes.push({ kind: 'price', headline: 'السعر', caption: `وسعره بـ${price} جنيه`, say: `وسعره ${spokenPrice(price)}`, seconds: 2.8, shots: [] });
+    // Shown big on screen, never said: a short silent beat in her take.
+    scenes.push({ kind: 'price', headline: 'السعر', caption: '', say: '', seconds: PRICE_BEAT_SEC, shots: [] });
   }
   scenes.push({ kind: 'cta', caption: cta, seconds: 3.2, shots: [] });
   return { tag: clean(input.copy?.tag, 40) || library.tag, chips: [...library.chips], scenes };
 }
 
-/** What a scene says out loud. */
+/** Seconds the price stays on screen in silence. */
+export const PRICE_BEAT_SEC = 2;
+
+/** What a scene says out loud ('' for a silent scene). */
 export const sceneSpeech = (scene: StoryScene): string => scene.say ?? scene.caption;
+const spokenScene = (scene: StoryScene) => sceneSpeech(scene).trim().length > 0;
 
 /**
- * The whole script, read in one take: one short sentence per scene, in order, ending on the call to
- * action. Full stops between the scenes give her a breath there, which is where the scenes cut.
+ * The whole script, read in one take: one short sentence per spoken scene, in order, ending on the
+ * call to action. Full stops between the scenes give her a breath there, which is where the scenes cut.
  */
 export function storyVoiceText(plan: StoryPlan): string {
   return plan.scenes
+    .filter(spokenScene)
     .map((scene) => {
       const line = sceneSpeech(scene).trim().replace(/[.،!]+$/u, '');
       return /[؟?]$/u.test(line) ? line : `${line}.`;
@@ -205,35 +216,62 @@ export function voiceTempo(_plan: StoryPlan, _voiceSec: number): number {
 /** Seconds the call to action stays after her last word. */
 const CTA_HOLD = 1.3;
 
+/** A silence put into her take: `sec` seconds at `at` seconds into the voice. */
+export interface VoiceGap {
+  at: number;
+  sec: number;
+}
+
 /**
- * Scene lengths in whole frames. With a voice-over the scenes follow her single take: each cut sits
- * on the breath nearest to where that scene's words end (by letters), so a picture changes between
- * two sentences, never inside one; without breaths the letter estimate stands. The last scene holds
- * the call to action after her last word. A reel is never shorter than 15 s, and is never cut short
- * of her voice.
+ * Scene lengths in whole frames, and the silences her take needs. With a voice-over the spoken scenes
+ * follow her single take: each cut sits on the breath nearest to where that scene's words end (by
+ * letters), so a picture changes between two sentences, never inside one; without breaths the letter
+ * estimate stands. A silent scene (the price) keeps its own length and her take pauses there (a gap at
+ * that breath). The last scene holds the call to action after her last word. A reel is never shorter
+ * than 15 s, and is never cut short of her voice.
  */
-export function timeStory(plan: StoryPlan, voiceSec = 0, lead = 0.35, pauses: number[] = []): number[] {
-  const letters = plan.scenes.map((scene) => Math.max(6, [...sceneSpeech(scene).replace(/[^\p{L}\p{N}]/gu, '')].length));
-  const allLetters = letters.reduce((a, b) => a + b, 0);
+export function storyTimeline(plan: StoryPlan, voiceSec = 0, lead = 0.35, pauses: number[] = []): { seconds: number[]; gaps: VoiceGap[] } {
   const frame = (s: number) => Math.round(s * STORY_FPS) / STORY_FPS;
-  if (voiceSec > 0) {
-    // Where each scene's words end in her take (seconds into the voice), by letters.
-    const estimates: number[] = [];
-    let sum = 0;
-    for (let i = 0; i < plan.scenes.length - 1; i += 1) {
-      sum += letters[i];
-      estimates.push((voiceSec * sum) / allLetters);
-    }
-    const cuts = cutsOnBreaths(estimates, pauses.filter((p) => p > 0.6 && p < voiceSec - 0.6).sort((a, b) => a - b));
-    const end = Math.max(STORY_MIN_SEC, lead + voiceSec + CTA_HOLD);
-    const marks = [0, ...cuts.map((c) => frame(lead + c)), frame(end)];
-    return plan.scenes.map((_, i) => frame(marks[i + 1] - marks[i]));
+  if (voiceSec <= 0) {
+    let seconds = plan.scenes.map((scene) => scene.seconds);
+    const total = seconds.reduce((a, b) => a + b, 0);
+    const target = Math.min(STORY_MAX_SEC, Math.max(STORY_MIN_SEC, total));
+    seconds = seconds.map((s) => (s * target) / total);
+    return { seconds: seconds.map(frame), gaps: [] };
   }
-  let seconds = plan.scenes.map((scene) => scene.seconds);
-  const total = seconds.reduce((a, b) => a + b, 0);
-  const target = Math.min(STORY_MAX_SEC, Math.max(STORY_MIN_SEC, total));
-  seconds = seconds.map((s) => (s * target) / total);
-  return seconds.map(frame);
+  const spoken = plan.scenes.filter(spokenScene);
+  const letters = spoken.map((scene) => Math.max(6, [...sceneSpeech(scene).replace(/[^\p{L}\p{N}]/gu, '')].length));
+  const allLetters = letters.reduce((a, b) => a + b, 0);
+  // Where each spoken scene's words end in her take (seconds into the voice), by letters.
+  const estimates: number[] = [];
+  let sum = 0;
+  for (let i = 0; i < spoken.length - 1; i += 1) {
+    sum += letters[i];
+    estimates.push((voiceSec * sum) / allLetters);
+  }
+  const cuts = cutsOnBreaths(estimates, pauses.filter((p) => p > 0.6 && p < voiceSec - 0.6).sort((a, b) => a - b));
+  const gaps: VoiceGap[] = [];
+  const marks = [0];
+  let shift = 0;
+  let k = 0;
+  for (const [i, scene] of plan.scenes.entries()) {
+    if (!spokenScene(scene)) {
+      // Her take pauses where the previous spoken scene ends.
+      gaps.push({ at: k > 0 ? cuts[k - 1] : 0, sec: scene.seconds });
+      shift += scene.seconds;
+      marks.push(frame(marks[i] + scene.seconds));
+      continue;
+    }
+    const last = k === spoken.length - 1;
+    const end = last ? Math.max(STORY_MIN_SEC, lead + voiceSec + shift + CTA_HOLD) : lead + cuts[k] + shift;
+    marks.push(frame(Math.max(end, marks[i] + 0.8)));
+    k += 1;
+  }
+  return { seconds: plan.scenes.map((_, i) => frame(marks[i + 1] - marks[i])), gaps };
+}
+
+export function timeStory(plan: StoryPlan, voiceSec = 0, lead = 0.35, pauses: number[] = []): number[] {
+  return storyTimeline(plan, voiceSec, lead, pauses).seconds;
 }
 
 // ---------------------------------------------------------------- the pictures
@@ -396,7 +434,7 @@ export async function buildStory(
     const span = { start, end };
     // The last scene holds the call to action after her last word: the words follow her, not the hold.
     const spokenEnd = scene.kind === 'cta' && seconds.length > 1 ? Math.max(start + 1.2, end - CTA_HOLD) : end - 0.05;
-    karaokeCaptions(b.over, scene.caption, { start: start + 0.1, end: spokenEnd }, caption);
+    if (scene.caption.trim()) karaokeCaptions(b.over, scene.caption, { start: start + 0.1, end: spokenEnd }, caption);
     const light = (x: number, y: number, r: number, color: string, opacity: number) =>
       glow(b.under, x, y, r, r * 1.15, color, opacity, { ...span, drift: { dx: 0, dy: -40 } });
 
@@ -538,6 +576,27 @@ function zoomExpr(layer: Layer): string {
   return `(1+${push})`;
 }
 
+/**
+ * Her take as mono 48 kHz, labelled [vg], with a silence of each gap's length put in at its place
+ * (cut on a breath, so no word is split). Without gaps it is the take as recorded.
+ */
+export function voiceChain(input: number, gaps: VoiceGap[] = []): string[] {
+  const base = `[${input}:a]aresample=48000,aformat=channel_layouts=mono`;
+  const used = gaps.filter((g) => g.sec > 0).sort((a, b) => a.at - b.at);
+  if (!used.length) return [`${base}[vg]`];
+  const parts = used.length + 1;
+  const chains = [`${base},asplit=${parts}${Array.from({ length: parts }, (_, i) => `[vs${i}]`).join('')}`];
+  for (let i = 0; i < parts; i += 1) {
+    const from = i === 0 ? 0 : used[i - 1].at;
+    const to = i < used.length ? used[i].at : undefined;
+    const trim = `atrim=start=${from.toFixed(3)}${to === undefined ? '' : `:end=${to.toFixed(3)}`},asetpts=PTS-STARTPTS`;
+    const pause = i === 0 ? '' : `,adelay=delays=${Math.round(used[i - 1].sec * 1000)}:all=1`;
+    chains.push(`[vs${i}]${trim}${pause}[vp${i}]`);
+  }
+  chains.push(`${Array.from({ length: parts }, (_, i) => `[vp${i}]`).join('')}concat=n=${parts}:v=0:a=1[vg]`);
+  return chains;
+}
+
 /** The FFmpeg arguments: drifting backdrop, lights, cards and crown, words, audio. */
 export function storyFfmpegArgs(params: {
   backdrop: string;
@@ -550,6 +609,8 @@ export function storyFfmpegArgs(params: {
   voiceDelay?: number;
   /** Speeds the voice up (atempo, pitch kept), 1 = as spoken. */
   voiceTempo?: number;
+  /** Silences put into her take (the price beat), in seconds of the voice as recorded. */
+  voiceGaps?: VoiceGap[];
 }): string[] {
   const { total } = params;
   const frames = Math.round(total * STORY_FPS);
@@ -600,7 +661,8 @@ export function storyFfmpegArgs(params: {
       const delay = Math.round((params.voiceDelay ?? 0.35) * 1000);
       chains.push(
         `[${bed}:a]aresample=48000,volume=0.32[bed]`,
-        `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},volume=1.0[voice]`,
+        ...voiceChain(next, params.voiceGaps),
+        `[vg]${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},volume=1.0[voice]`,
         `[bed][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=false,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`
       );
     } else {
@@ -611,7 +673,8 @@ export function storyFfmpegArgs(params: {
     inputs.push('-i', params.voice);
     const delay = Math.round((params.voiceDelay ?? 0.35) * 1000);
     chains.push(
-      `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.89:level=false,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
+      ...voiceChain(next, params.voiceGaps),
+      `[vg]${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.89:level=false,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
     );
   } else {
     // Silent stereo track when neither music nor voice is used (valid AAC for social platforms).
@@ -639,7 +702,7 @@ export async function renderStoryReel(
   plan: StoryPlan,
   seconds: number[],
   output: string,
-  audio: { bed?: string; voice?: string; voiceDelay?: number; voiceTempo?: number },
+  audio: { bed?: string; voice?: string; voiceDelay?: number; voiceTempo?: number; voiceGaps?: VoiceGap[] },
   timeoutMs: number
 ): Promise<string[]> {
   const p = fashionPalette(input.kit);

@@ -328,7 +328,7 @@ function windowLayout(ctx: Ctx, input: FashionPosterInput): void {
 
   if (landscape(input.aspectRatio)) {
     // Arch on the reading side (right), the words in a column beside it.
-    const archW = Math.round(ctx.W * (input.aspectRatio === '16:9' ? 0.3 : 0.46));
+    const archW = Math.round(ctx.W * (input.aspectRatio === '16:9' ? 0.3 : 0.42));
     const archCx = ctx.W - f.side - archW / 2;
     stack(ctx, [archPhotoItem(shot, archCx, archW, { color: p.gold, ground: p.paper }, 0, 0.62)], f.top, f.bottom);
     const colRight = ctx.W - f.side - archW - 56;

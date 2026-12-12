@@ -3,13 +3,12 @@ import { generateBrandImage } from '../gemini/geminiImageService.js';
 import type { CopyGenerationResponse } from '../types/index.js';
 import { buildShortVideo, VoiceUnavailableError } from '../video/videoBuilderService.js';
 import { insertNotification } from './mutations.js';
-import { productPhotosFor } from './library.js';
 import { brandKitFor, isFashionKit, storeOrigin, type BrandKit } from '../media/brandKit.js';
 import { chooseLayout, layoutFits, type FashionLayout, type Promises } from '../media/fashionPoster.js';
-import { mediaPath } from '../media/mediaFiles.js';
-import { ORDER_CTA, withoutPayment } from '../media/adRules.js';
+import { ORDER_CTA, withoutPayment, withoutSpokenPrice } from '../media/adRules.js';
 import {
   adColoursOnly,
+  studioShotsOnly,
   bakedCatalog,
   chooseProduct,
   productCatalog,
@@ -40,8 +39,10 @@ async function confirmedPromises(kit: BrandKit, origin: string | undefined): Pro
 }
 
 /**
- * The real piece a fashion post shows, with its pictures: Library photos first, then the store,
- * then the baked catalogue. Undefined for other kinds of business.
+ * The real piece a fashion post shows, with its pictures: the store's own studio pictures, then the
+ * baked catalogue (the same studio pictures). Undefined for other kinds of business.
+ * Library photos are never used here (owner, 2026-12-12): the real photos «على الطبيعة» are only sent by
+ * the WhatsApp bot when a customer asks for them, never put in a post, poster, reel, story or ad.
  */
 export async function productForPost(params: {
   kit: BrandKit;
@@ -54,24 +55,22 @@ export async function productForPost(params: {
 }): Promise<{ product: ProductFacts; shots: Shot[]; promises?: Promises; origin?: string } | undefined> {
   if (!isFashionKit(params.kit)) return undefined;
   const origin = storeOrigin(params.storeUrl) ?? params.kit.assets?.store?.origin;
-  const library = (await productPhotosFor(params.projectId).catch(() => [])).map((photo) => ({
-    path: mediaPath(photo.fileName),
-    label: photo.label,
-  }));
   const catalog = await productCatalog(params.kit, origin);
-  const choice = chooseProduct({ catalog, library, textValue: params.text, preferSlug: params.preferSlug, rotation: hashOf(params.seed) });
+  const choice = chooseProduct({ catalog, textValue: params.text, preferSlug: params.preferSlug, rotation: hashOf(params.seed) });
   let shots = choice ? await productShots(choice, origin, params.maxShots ?? 9) : [];
   let product = choice?.product;
   // A fashion post is never drawn without the real piece: when the store's pictures did not come,
   // the brand's own baked catalogue (always in the image) gives the picture.
   if (shots.length === 0) {
     const baked = adColoursOnly(bakedCatalog(params.kit), params.kit.assets?.adColours ?? []);
-    const fallback = chooseProduct({ catalog: baked, library: [], textValue: params.text, preferSlug: params.preferSlug ?? product?.slug, rotation: hashOf(params.seed) });
+    const fallback = chooseProduct({ catalog: baked, textValue: params.text, preferSlug: params.preferSlug ?? product?.slug, rotation: hashOf(params.seed) });
     if (fallback) {
       shots = await productShots(fallback, undefined, params.maxShots ?? 9);
       product = fallback.product;
     }
   }
+  // Belt and braces: nothing from the media folder (library uploads, real photos) ever reaches a picture.
+  shots = studioShotsOnly(shots);
   if (!product || shots.length === 0) return undefined;
   return { product, shots, promises: await confirmedPromises(params.kit, origin), origin };
 }
@@ -90,12 +89,12 @@ export function layoutForPost(seed: number, product: ProductFacts, shots: Shot[]
 /**
  * The look or the wording of fashion posts and reels changed. Waiting posts of fashion projects that
  * still carry an older picture or video are drawn again, once per version.
- * v5 (owner, 2026-12-12): every reel says the real price and ends on «اطلبي من الموقع أو ابعتيلنا على
- * واتساب» in one take of one voice; payment is never mentioned. The waiting captions lose their
- * payment lines and take the new call to action too.
+ * v6 (owner, 2026-12-12, second round): studio pictures only (never the real photos), the price shown
+ * on screen but never said, and one call to action «اطلبي من الموقع أو تواصلي معانا على واتساب»
+ * spoken last and on the button. Payment is never mentioned.
  */
-const RENDERER_VERSION = 'fashion-media-v5-2026-12-12-voice-price-cta';
-const OLD_CTA = /اطلبي(?:ه|ها)? (?:دلوقتي )?من الموقع أو على واتساب/gu;
+const RENDERER_VERSION = 'fashion-media-v6-2026-12-12-studio-only-no-spoken-price';
+const OLD_CTA = /اطلبي(?:ه|ها)? (?:دلوقتي )?من الموقع أو (?:ابعتيلنا )?على واتساب/gu;
 
 /** A fashion caption as it may go out now: no payment, the one call to action. */
 export function currentFashionCaption(caption: string): string {
@@ -113,7 +112,7 @@ export function fashionAdCopy<T extends CopyGenerationResponse>(copy: T): T {
     videoScriptScenes: (copy.videoScriptScenes ?? []).map((scene) => ({
       ...scene,
       overlayTextAr: line(scene.overlayTextAr) ?? '',
-      ...(scene.voiceoverAr ? { voiceoverAr: line(scene.voiceoverAr) } : {}),
+      ...(scene.voiceoverAr ? { voiceoverAr: withoutSpokenPrice(line(scene.voiceoverAr) ?? '') } : {}),
       visualDescription: line(scene.visualDescription) ?? '',
     })),
   };

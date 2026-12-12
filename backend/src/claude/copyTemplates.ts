@@ -252,14 +252,14 @@ function fashionAngles({ en, ar }: Names, product: ProductCopyFacts | undefined)
     {
       title: `ألوان ${piece}`,
       headlineAr: colours || `ألوان ${piece}`,
-      captionAr: [`محتارة في اللون؟ ${piece} ${colours || 'بألوان هادية'}.`, someColours && `من ألوانه: ${someColours}.`, 'ابعتيلنا لون لبسك على واتساب ونرشحلك اللي يمشي معاه.'].filter(Boolean).join('\n'),
+      captionAr: [`محتارة في اللون؟ ${piece} ${colours || 'بألوان هادية'}.`, someColours && `من ألوانه: ${someColours}.`, `${ORDER_CTA}، وقوليلنا لون لبسك ونرشحلك اللي يمشي معاه.`].filter(Boolean).join('\n'),
       captionEn: `Not sure which colour? ${product?.nameAr ?? 'This piece'} comes in ${product?.colourCount ?? 'several'} colours. Send us your outfit colour on WhatsApp.`,
       hashtags: [tag, '#ألوان', '#طرح', '#ستايل_محجبات'],
       imagePrompt: 'Grid of the real catalogue photos of the piece in its colours.',
       beats: [
         ['محتارة في اللون؟', 'Which colour?'],
         [colours || `ألوان ${piece}`, colours || 'Many colours'],
-        ['ابعتيلنا لون لبسك ونرشحلك', 'Send us your outfit colour'],
+        ['قوليلنا لون لبسك ونرشحلك', 'Tell us your outfit colour'],
       ],
       shots: ['First colour.', 'Second colour.', 'Third colour.'],
     },

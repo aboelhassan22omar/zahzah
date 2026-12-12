@@ -6,6 +6,7 @@ import { hasServiceToken, hasValidSession, isSameOriginRequest } from './auth/se
 import { config } from './config/env.js';
 import { migrateWithRetry } from './db/migrate.js';
 import { ensureFirstProject } from './repo/firstProject.js';
+import { refillQueue, resetContentOnce } from './repo/contentReset.js';
 import { closePool, isDatabaseUp } from './db/pool.js';
 import { serveMedia } from './media/staticMedia.js';
 import { renderMissingAssets, whenRendersFinish } from './repo/media.js';
@@ -88,6 +89,14 @@ async function start(): Promise<void> {
   await migrateWithRetry();
   await ensureOwner();
   await ensureFirstProject();
+  // Owner, 2026-12-12: everything prepared so far is deleted once (posts, reels, stories and their media
+  // files) and the week is made again by the current code right after start. Real data only.
+  const reset = config.demoMode
+    ? undefined
+    : await resetContentOnce().catch((err) => {
+        console.error('[content] the one-time reset failed, it runs again on the next start:', err);
+        return undefined;
+      });
   // The online stores (projects.store_url): products for the bot, now and every 30 minutes.
   startStoreSync();
   // Competitor radar: Gemini + Google Search, weekly (Saturday 10:00 Cairo), one project at a time.
@@ -98,6 +107,9 @@ async function start(): Promise<void> {
   renderMissingAssets()
     .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))
     .catch((err) => console.error('[media] could not list missing images:', err));
+  if (reset?.ran) {
+    void refillQueue().catch((err) => console.error('[content] refill after the reset failed:', err));
+  }
   if (!config.serviceToken) console.warn('[auth] SERVICE_TOKEN is not set: n8n cannot call this backend.');
 
   const server = createServicesServer();

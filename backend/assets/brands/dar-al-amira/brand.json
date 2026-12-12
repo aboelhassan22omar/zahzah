@@ -26,7 +26,7 @@
     "shipsToAllGovernorates": true,
     "source": "Store repo packages/database/prisma/default-settings.json: the active shipping zones list all 27 governorates. Re-checked at render time from <origin>/v1/catalog/settings when the store answers. Payment is never advertised (owner, 2026-12-12): the shop takes cash on delivery and online payment."
   },
-  "cta": "اطلبي من الموقع أو ابعتيلنا على واتساب",
+  "cta": "اطلبي من الموقع أو تواصلي معانا على واتساب",
   "voice": "Sulafat",
   "noMusic": true,
   "adColours": [

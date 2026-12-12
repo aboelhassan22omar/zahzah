@@ -260,15 +260,14 @@ export function drawFashionOverlay(
   }
 }
 
-/** The spoken line when the copy has none: the real facts only. */
+/** The spoken line when the copy has none: the real facts only, no price, ending on the call to action. */
 export function defaultVoiceover(input: FashionReelInput): string {
   const { product } = input;
   const parts = [displayName(product)];
   const material = product.material ?? product.fabric;
   if (material) parts.push(material);
   if (product.colourCount > 1) parts.push(`متوفر بـ${colourCountLabel(product.colourCount)}`);
-  const price = priceLabel(product.priceEgp);
-  if (price) parts.push(`سعره ${price.replace('بـ', '')}`);
+  // The price is shown on the end card, never said (owner, 2026-12-12); the call to action is said last.
   parts.push(input.kit.assets?.cta ?? ORDER_CTA);
   return parts.join('. ') + '.';
 }

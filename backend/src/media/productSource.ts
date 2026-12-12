@@ -1,10 +1,11 @@
 /**
  * Real products for posters and reels (owner, 2026-12-11): a fashion brand's media show only its own
- * pieces, never a garment an image model invented. In order:
- *   1. Library product photos the owner uploaded (repo/library.ts),
- *   2. the brand's own store (<origin>/v1/products, images only from that same site),
- *   3. the catalogue baked into assets/brands/<slug>/catalog.
- * Prices come only from the store or the catalogue; a Library photo that matches no product has none.
+ * pieces, never a garment an image model invented. Pictures come from, in order:
+ *   1. the brand's own store (<origin>/v1/products: its clean studio pictures, from that same site only),
+ *   2. the catalogue baked into assets/brands/<slug>/catalog (the same studio pictures).
+ * Never from the Library (owner, 2026-12-12): the real photos «على الطبيعة» and other uploads are for the
+ * WhatsApp bot only, sent as they are when a customer asks. studioShotsOnly() enforces it.
+ * Prices come only from the store or the catalogue.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -35,7 +36,7 @@ export interface ProductFacts {
   /** Every colour the product comes in (the pictures may cover fewer). */
   colourCount: number;
   colours: ProductColour[];
-  source: 'library' | 'store' | 'catalog';
+  source: 'store' | 'catalog';
 }
 
 /** Facts the copywriter may use: no pictures. */
@@ -274,12 +275,6 @@ export function findProductIn(textValue: string, products: ProductFacts[]): Prod
   return best?.product;
 }
 
-export interface LibraryPhoto {
-  /** Absolute path in the media directory. */
-  path: string;
-  label: string;
-}
-
 /**
  * The products of a brand, live store first (with the baked pictures and prices filling gaps),
  * then the baked catalogue alone.
@@ -324,54 +319,24 @@ async function fullCatalog(kit: BrandKit, storeUrl?: string): Promise<ProductFac
 
 export interface ProductChoice {
   product: ProductFacts;
-  /** Library photos of this product, when the owner uploaded some. */
-  libraryPhotos: LibraryPhoto[];
 }
 
-/**
- * The piece a post shows. Library photos win: grouped by the product their label names (a photo
- * with an unknown label is shown as is, without a price). Otherwise the product the text names,
- * else the next one in rotation.
- */
+/** The piece a post shows: the product the text names, else the next one in rotation. */
 export function chooseProduct(params: {
   catalog: ProductFacts[];
-  library: LibraryPhoto[];
   /** Title and caption of the post: when they name a product, that one is shown. */
   textValue?: string;
   preferSlug?: string;
   rotation: number;
 }): ProductChoice | undefined {
-  const { catalog, library, textValue = '' } = params;
+  const { catalog, textValue = '' } = params;
   const named =
     catalog.find((p) => p.slug === params.preferSlug) ?? (textValue ? findProductIn(textValue, catalog) : undefined);
-
-  if (library.length > 0) {
-    const groups = new Map<string, { product: ProductFacts; photos: LibraryPhoto[] }>();
-    for (const photo of library) {
-      const match = photo.label ? findProductIn(photo.label, catalog) : undefined;
-      const key = match?.slug ?? `library:${normaliseArabic(photo.label) || path.basename(photo.path)}`;
-      const group = groups.get(key) ?? {
-        product: match ?? {
-          slug: key,
-          nameAr: photo.label,
-          colourCount: 0,
-          colours: [],
-          source: 'library' as const,
-        },
-        photos: [],
-      };
-      group.photos.push(photo);
-      groups.set(key, group);
-    }
-    const list = [...groups.values()];
-    const group = (named && groups.get(named.slug)) || list[Math.abs(params.rotation) % list.length];
-    return { product: group.product, libraryPhotos: group.photos };
-  }
   if (catalog.length === 0) return undefined;
   const pictured = catalog.filter((p) => p.colours.some((c) => c.front));
   const pool = pictured.length > 0 ? pictured : catalog;
   const product = named && named.colours.some((c) => c.front) ? named : pool[Math.abs(params.rotation) % pool.length];
-  return { product, libraryPhotos: [] };
+  return { product };
 }
 
 // ---------------------------------------------------------------- pictures on disk
@@ -408,14 +373,11 @@ export interface Shot {
   /** Arabic colour name, when known. */
   colour?: string;
   hex?: string;
-  view: 'front' | 'back' | 'photo';
+  view: 'front' | 'back';
 }
 
-/** Up to `max` pictures of the product: Library photos, else one front per colour, then a back view. */
+/** Up to `max` studio pictures of the product: one front per colour, then a back view. */
 export async function productShots(choice: ProductChoice, origin: string | undefined, max = 9): Promise<Shot[]> {
-  if (choice.libraryPhotos.length > 0) {
-    return choice.libraryPhotos.slice(0, max).map((photo) => ({ path: photo.path, view: 'photo' as const }));
-  }
   const shots: Shot[] = [];
   for (const colour of choice.product.colours) {
     if (shots.length >= max) break;
@@ -425,5 +387,23 @@ export async function productShots(choice: ProductChoice, origin: string | undef
   const withBack = choice.product.colours.find((colour) => colour.back);
   const back = await localImage(withBack?.back, origin);
   if (back) shots.push({ path: back, colour: withBack?.nameAr || undefined, hex: withBack?.hex, view: 'back' });
-  return shots;
+  return studioShotsOnly(shots);
+}
+
+const BAKED_CATALOG = /[\\/]assets[\\/]brands[\\/][a-z0-9-]+[\\/]catalog[\\/]/i;
+
+/**
+ * A studio picture: downloaded from the brand's own store (the image cache) or one of the brand's
+ * baked catalogue files. Anything else (the media folder with its Library uploads and real photos,
+ * the real-photos folder of a brand) is not.
+ */
+export function isStudioPicture(file: string): boolean {
+  const full = path.resolve(file);
+  if (/[\\/]real-photos[\\/]/i.test(full) || /^(real|lib)-/i.test(path.basename(full))) return false;
+  return full.startsWith(path.resolve(CACHE_DIR) + path.sep) || BAKED_CATALOG.test(full);
+}
+
+/** Only studio pictures go into posters, reels, stories and ads (owner, 2026-12-12). */
+export function studioShotsOnly(shots: Shot[]): Shot[] {
+  return shots.filter((shot) => isStudioPicture(shot.path));
 }

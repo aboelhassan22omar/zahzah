@@ -14,7 +14,7 @@ import { musicBedWav, wavSeconds } from '../media/musicBed.js';
 import { fashionPalette } from '../media/brandKit.js';
 import { reelVoiceover } from '../tts/ttsService.js';
 import { geminiEnabled } from '../ai/geminiClient.js';
-import { planStory, renderStoryReel, storyVoiceText, timeStory, voiceTempo, type StoryPlan } from './storyReel.js';
+import { planStory, renderStoryReel, storyTimeline, storyVoiceText, voiceTempo, type StoryPlan } from './storyReel.js';
 import {
   defaultVoiceover,
   drawFashionOverlay,
@@ -427,7 +427,7 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
         copy: { hook: fashion.hook, desire: fashion.desire, voice: fashion.voice, tag: fashion.tag },
       })
     : undefined;
-  // A story reel speaks its own script (it carries the price and the call to action), so its
+  // A story reel speaks its own script (ending on the call to action; the price is shown, never said), so its
   // captions and pictures follow what she says.
   const spoken = cleanDisplayText(
     (story ? storyVoiceText(story) : '') ||
@@ -440,12 +440,13 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
   const voice = spoken ? await reelVoiceover(spoken, { voice: fashion?.kit.assets?.voice }) : undefined;
   const voiceOnly = Boolean(fashion && (fashion.kit.assets?.noMusic ?? true));
   if (fashion && voiceOnly && spoken && !voice && geminiEnabled()) {
-    // A voice-only brand's reel says the price and the call to action; a mute one does not ship.
+    // A voice-only brand's reel says the call to action; a mute one does not ship.
     throw new VoiceUnavailableError();
   }
   const voiceSec = voice ? voice.seconds : 0;
   const tempo = story ? voiceTempo(story, voiceSec) : 1;
-  const storySeconds = story ? timeStory(story, voiceSec, 0.35, voice?.pauses ?? []) : undefined;
+  const timeline = story ? storyTimeline(story, voiceSec, 0.35, voice?.pauses ?? []) : undefined;
+  const storySeconds = timeline?.seconds;
   if (storySeconds) {
     total = storySeconds.reduce((sum, value) => sum + value, 0);
     remotionProps.durationInFrames = Math.round(total * FPS);
@@ -476,7 +477,7 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
               story,
               storySeconds,
               outputPath,
-              { ...audio, voiceTempo: tempo },
+              { ...audio, voiceTempo: tempo, voiceGaps: timeline?.gaps },
               STORY_TIMEOUT_MS
             );
             renderer = 'story';

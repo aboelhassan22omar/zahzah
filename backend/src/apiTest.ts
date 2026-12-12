@@ -906,3 +906,157 @@ test('library: upload a product photo, the bot sends it on request, then delete 
   assert.equal(none.body.needsHuman, true);
   assert.match(none.body.humanReason, /المكتبة/);
 });
+
+test('real photos («على الطبيعة»): the bot sends the originals untouched, posters and reels never use them', async () => {
+  const crypto = await import('node:crypto');
+  const { ensureFirstProject } = await import('./repo/firstProject.js');
+  const { importRealPhotos, BRANDS_DIR } = await import('./store/realPhotos.js');
+  const { productForPost } = await import('./repo/media.js');
+  const { brandKitFor } = await import('./media/brandKit.js');
+  const { isStudioPicture } = await import('./media/productSource.js');
+  const saved = { demoMode: config.demoMode, publicMediaBaseUrl: config.publicMediaBaseUrl };
+  const sha = (bytes: Buffer | Uint8Array) => crypto.createHash('sha256').update(bytes).digest('hex');
+  try {
+    Object.assign(config, { demoMode: false, publicMediaBaseUrl: 'https://zahzah.example' });
+    await query(`DELETE FROM data_migrations WHERE id = 'first-project-dar-al-amira'`);
+    await ensureFirstProject();
+    const [amira] = await query(`SELECT id, slug FROM projects WHERE slug = 'dar-al-amira'`);
+    assert.ok(amira, 'the real project exists');
+    assert.ok((await importRealPhotos()) > 0, 'the real photos join the library');
+    const real = await query(`SELECT file_name FROM library_items WHERE project_id = $1 AND note LIKE 'real:%'`, [amira.id]);
+    assert.ok(real.length > 0);
+
+    const reply = await call('POST', '/api/whatsapp/reply', { projectId: amira.id, fromPhone: '+201099990091', messageText: 'ممكن صور على الطبيعة للطقم الماليزي؟' });
+    assert.equal(reply.status, 200);
+    const photos = reply.body.photos as Array<{ url: string; caption: string }>;
+    assert.ok(photos?.length > 0, JSON.stringify(reply.body));
+    const sourceDir = path.join(BRANDS_DIR, 'dar-al-amira', 'real-photos', 'khimar-malaysian-set');
+    const sources = new Map(fs.readdirSync(sourceDir).map((f) => [sha(fs.readFileSync(path.join(sourceDir, f))), f]));
+    for (const photo of photos) {
+      const name = photo.url.replace('https://zahzah.example/media/', '');
+      assert.match(name, /^real-dar-al-amira-khimar-malaysian-set-[a-z0-9.-]+\.jpg$/, photo.url);
+      // Served as it is: the very bytes of the owner's file, no logo, watermark, text or re-encode.
+      const served = Buffer.from(await (await fetch(`${base}/media/${name}`)).arrayBuffer());
+      assert.ok(sources.has(sha(served)), `${name} is the original file, unchanged`);
+      assert.equal(sha(served), sha(fs.readFileSync(path.join(config.mediaOutputDir, name))));
+    }
+
+    // A post of the same project: studio pictures only, although the library holds its real photos.
+    const kit = brandKitFor({ slug: 'dar-al-amira', name: 'دار الأميرة' });
+    const offline = { ...kit, assets: { ...kit.assets!, store: undefined } };
+    for (const seed of ['a', 'b', 'c', 'd', 'e']) {
+      const piece = await productForPost({ kit: offline, projectId: amira.id, text: 'الطقم الماليزي شريطة', seed, maxShots: 9 });
+      assert.ok(piece && piece.shots.length > 0);
+      for (const shot of piece!.shots) {
+        assert.ok(isStudioPicture(shot.path), shot.path);
+        assert.ok(!path.resolve(shot.path).startsWith(path.resolve(config.mediaOutputDir)), `${shot.path} is not from the media folder`);
+        assert.doesNotMatch(path.basename(shot.path), /^(real|lib)-/);
+      }
+    }
+  } finally {
+    Object.assign(config, saved);
+  }
+});
+
+test('one-time content reset: every post and its media files go, everything else stays, once', async () => {
+  const { resetContentOnce, refillQueue, renderStem, CONTENT_RESET_MARKER } = await import('./repo/contentReset.js');
+  assert.equal(renderStem('https://zahzah.aurexis.cc/media/dar-al-amira-1797091452949-061a9d-reel.mp4'), 'dar-al-amira-1797091452949-061a9d');
+  assert.equal(renderStem('/media/pocket-pager-1797091452949-0a1b2c-poster.jpg'), 'pocket-pager-1797091452949-0a1b2c');
+  assert.equal(renderStem('/media/real-dar-al-amira-niqab-1797091452949-0a1b2c.jpg'), undefined);
+  assert.equal(renderStem('/media/lib-1797091452949-0a1b2c.jpg'), undefined);
+  assert.equal(renderStem(null), undefined);
+
+  const [project] = await query(`SELECT id FROM projects WHERE status = 'active' ORDER BY created_at LIMIT 1`);
+  const stem = 'pocket-pager-1797000000000-abc123';
+  const video = 'pocket-pager-1797000000001-def456';
+  const write = (name: string) => fs.writeFileSync(path.join(config.mediaOutputDir, name), 'x');
+  for (const name of [`${stem}-poster.jpg`, `${stem}-poster.png`, `${stem}-photo.png`, `${video}-reel.mp4`, `${video}-reel-manifest.json`]) write(name);
+  const kept = ['lib-keep.jpg', 'real-dar-al-amira-x-1.jpg', 'pocket-pager-1797000000002-aaaaaa-poster.jpg', 'notes.txt'];
+  for (const name of kept) write(name);
+  const insertPost = async (status: string, asset: string | null, scheduled: string) =>
+    (await query(
+      `INSERT INTO content_posts (project_id, platform, media_type, title, caption, asset_url, status, scheduled_for)
+       VALUES ($1, 'facebook', 'image', 'reset test', 'x', $2, $3, $4::timestamptz) RETURNING id`,
+      [project.id, asset, status, scheduled]
+    ))[0].id as string;
+  const published = await insertPost('published', `https://zahzah.aurexis.cc/media/${stem}-poster.jpg`, '2026-12-01T10:00:00Z');
+  await insertPost('scheduled', `/media/${video}-reel.mp4`, '2026-12-15T18:00:00Z');
+  await insertPost('draft', null, '2026-12-16T08:00:00Z');
+  const [campaign] = await query(
+    `INSERT INTO paid_ad_campaigns (project_id, platform, objective, campaign_name, post_id, start_date)
+     VALUES ($1, 'facebook', 'whatsapp_leads', 'reset test ad', $2, CURRENT_DATE) RETURNING id`,
+    [project.id, published]
+  );
+  await query(
+    `INSERT INTO notifications (project_id, type, title, message) VALUES ($1, 'buffer_ready', 'day ready', 'x'), ($1, 'human_handoff', 'customer', 'x')`,
+    [project.id]
+  );
+  const count = async (sql: string) => Number((await query(sql))[0].n);
+  const before = {
+    projects: await count('SELECT COUNT(*) AS n FROM projects'),
+    leads: await count('SELECT COUNT(*) AS n FROM whatsapp_leads'),
+    messages: await count('SELECT COUNT(*) AS n FROM whatsapp_messages'),
+    library: await count('SELECT COUNT(*) AS n FROM library_items'),
+    ads: await count('SELECT COUNT(*) AS n FROM paid_ad_campaigns'),
+    analytics: await count('SELECT COUNT(*) AS n FROM daily_analytics_snapshots'),
+    handoffs: await count(`SELECT COUNT(*) AS n FROM notifications WHERE type = 'human_handoff'`),
+    owner: await count('SELECT COUNT(*) AS n FROM owner_profile'),
+  };
+  const posts = await count('SELECT COUNT(*) AS n FROM content_posts');
+  assert.ok(posts >= 3);
+
+  await query(`DELETE FROM data_migrations WHERE id = $1`, [CONTENT_RESET_MARKER]);
+  const result = await resetContentOnce();
+  assert.equal(result.ran, true);
+  assert.equal(result.posts, posts, 'every post, past and upcoming');
+  assert.equal(await count('SELECT COUNT(*) AS n FROM content_posts'), 0);
+  assert.equal(await count(`SELECT COUNT(*) AS n FROM notifications WHERE type IN ('buffer_ready', 'content_regenerated')`), 0);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM media_buyer_actions WHERE post_id IS NOT NULL'), 0);
+  assert.deepEqual(
+    result.files.filter((f) => f.startsWith(stem) || f.startsWith(video)).sort(),
+    [`${stem}-photo.png`, `${stem}-poster.jpg`, `${stem}-poster.png`, `${video}-reel-manifest.json`, `${video}-reel.mp4`]
+  );
+  for (const name of result.files) assert.equal(fs.existsSync(path.join(config.mediaOutputDir, name)), false, name);
+  for (const name of kept) assert.ok(fs.existsSync(path.join(config.mediaOutputDir, name)), `${name} is kept`);
+  assert.deepEqual(
+    {
+      projects: await count('SELECT COUNT(*) AS n FROM projects'),
+      leads: await count('SELECT COUNT(*) AS n FROM whatsapp_leads'),
+      messages: await count('SELECT COUNT(*) AS n FROM whatsapp_messages'),
+      library: await count('SELECT COUNT(*) AS n FROM library_items'),
+      ads: await count('SELECT COUNT(*) AS n FROM paid_ad_campaigns'),
+      analytics: await count('SELECT COUNT(*) AS n FROM daily_analytics_snapshots'),
+      handoffs: await count(`SELECT COUNT(*) AS n FROM notifications WHERE type = 'human_handoff'`),
+      owner: await count('SELECT COUNT(*) AS n FROM owner_profile'),
+    },
+    before,
+    'projects, settings, WhatsApp, library, ads and analytics stay'
+  );
+  assert.equal((await query(`SELECT post_id FROM paid_ad_campaigns WHERE id = $1`, [campaign.id]))[0].post_id, null, 'the ad stays, its post link is cleared');
+
+  // Once only: a later start deletes nothing.
+  await insertPost('scheduled', null, '2026-12-17T08:00:00Z');
+  assert.deepEqual(await resetContentOnce(), { ran: false, posts: 0, notifications: 0, files: [] });
+  assert.equal(await count('SELECT COUNT(*) AS n FROM content_posts'), 1);
+
+  // The week fills again with the current code: today to today + 7, then the queue is full.
+  // One project with one image a day keeps the test quick.
+  const others = await query(`UPDATE projects SET status = 'paused' WHERE status = 'active' AND id <> $1 RETURNING id`, [project.id]);
+  const [targets] = await query(`SELECT daily_posts_target, daily_videos_target FROM projects WHERE id = $1`, [project.id]);
+  await query(`UPDATE projects SET daily_posts_target = 1, daily_videos_target = 0 WHERE id = $1`, [project.id]);
+  try {
+    await query('DELETE FROM content_posts');
+    const days = await refillQueue();
+    assert.ok(days >= 7 && days <= 8, `${days} days queued`);
+    const filled = await query(
+      `SELECT DISTINCT to_char(scheduled_for AT TIME ZONE 'Africa/Cairo', 'YYYY-MM-DD') AS day FROM content_posts`
+    );
+    assert.equal(filled.length, days);
+    assert.ok(filled.every((r) => r.day >= cairoDay() && r.day <= addDays(cairoDay(), 7)));
+    assert.equal(await refillQueue(), 0, 'a full week is left alone');
+    await whenRendersFinish();
+  } finally {
+    await query(`UPDATE projects SET daily_posts_target = $2, daily_videos_target = $3 WHERE id = $1`, [project.id, targets.daily_posts_target, targets.daily_videos_target]);
+    if (others.length) await query(`UPDATE projects SET status = 'active' WHERE id = ANY($1::uuid[])`, [others.map((o) => o.id)]);
+  }
+});

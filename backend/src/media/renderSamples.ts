@@ -33,7 +33,7 @@ const plan: Array<{ layout: FashionLayout; aspect: AspectRatio; product: string 
 
 for (const item of plan) {
   const product = pick(item.product);
-  const shots = await productShots({ product, libraryPhotos: [] }, undefined, 9);
+  const shots = await productShots({ product }, undefined, 9);
   const name = `${slug}-sample-${item.layout}-${item.aspect.replace(':', 'x')}.png`;
   const started = Date.now();
   await renderFashionPoster(
@@ -46,7 +46,7 @@ for (const item of plan) {
 if (args.includes('--reel')) {
   const { buildShortVideo } = await import('../video/videoBuilderService.js');
   const product = pick('khimar-malaysian-set');
-  const shots = await productShots({ product, libraryPhotos: [] }, undefined, 5);
+  const shots = await productShots({ product }, undefined, 5);
   const started = Date.now();
   const video = await buildShortVideo({
     projectSlug: slug,
