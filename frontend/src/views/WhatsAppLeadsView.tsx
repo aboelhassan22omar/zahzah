@@ -8,6 +8,7 @@ import { LeadActions, LeadDetail } from './whatsapp/LeadDetail';
 import { LEAD_STATUS, LEAD_STATUSES, MENU_CHOICE, dealClosed, said } from './whatsapp/leadLabels';
 import { LeadRow, WaitingRow } from './whatsapp/LeadRow';
 import { ReplyTester } from './whatsapp/ReplyTester';
+import { StoreOrders } from './whatsapp/StoreOrders';
 
 const FIRST_WAITING = 5;
 const FIRST_PAGE = 10;
@@ -21,6 +22,7 @@ export default function WhatsAppLeadsView() {
   const [allWaiting, setAllWaiting] = useState(false);
 
   const leads = inScope(state.leads);
+  const orders = inScope(state.storeOrders ?? []);
   const waiting = leads.filter((l) => l.needsHuman).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const shown = allWaiting ? waiting : waiting.slice(0, FIRST_WAITING);
   const open = leads.find((l) => l.id === openId);
@@ -33,7 +35,7 @@ export default function WhatsAppLeadsView() {
         actions={<Button icon={MessagesSquare} onClick={() => setTesting(true)}>{tr('Try the auto-reply', 'جرّب الرد التلقائي')}</Button>}
       />
 
-      {leads.length === 0 ? (
+      {leads.length === 0 && orders.length === 0 ? (
         <Panel flush>
           <EmptyState icon={MessageCircle} title={tr('No customers yet', 'لسه مفيش عملاء')}>
             {tr('Anyone who messages you on WhatsApp shows up here.', 'أي حد يكلمك على واتساب هتلاقيه هنا.')}
@@ -69,6 +71,7 @@ export default function WhatsAppLeadsView() {
           <Everyone leads={leads} onOpen={setOpenId} />
         </div>
       )}
+      <StoreOrders orders={orders} />
 
       {open && (
         <Modal

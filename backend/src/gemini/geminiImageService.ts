@@ -9,6 +9,20 @@ import { mediaPath, sanitizeSlug, uniqueBaseName } from '../media/mediaFiles.js'
 import { publishMedia } from '../media/mediaStorage.js';
 import { CANVAS, renderPoster, type AspectRatio } from '../media/poster.js';
 import type { ImageGenerationRequest, ImageGenerationResponse } from '../types/index.js';
+import { renderFashionPoster, type FashionLayout, type Promises } from '../media/fashionPoster.js';
+import type { BrandKit } from '../media/brandKit.js';
+import type { ProductFacts, Shot } from '../media/productSource.js';
+
+/** A fashion brand's post: its real product pictures, never a generated garment. */
+export interface FashionImageExtras {
+  fashion?: {
+    kit: BrandKit;
+    product?: ProductFacts;
+    shots: Shot[];
+    layout: FashionLayout;
+    promises?: Promises;
+  };
+}
 
 const DRAWN_MODEL = 'orbit-poster';
 
@@ -45,7 +59,7 @@ function extensionFor(mimeType: string): string {
  * Live: a Gemini photo cropped to the exact canvas, with the headline typeset by us because
  * image models misspell Arabic. Otherwise: a drawn poster in the brand colour.
  */
-export async function generateBrandImage(req: ImageGenerationRequest): Promise<ImageGenerationResponse> {
+export async function generateBrandImage(req: ImageGenerationRequest & FashionImageExtras): Promise<ImageGenerationResponse> {
   await fs.mkdir(config.mediaOutputDir, { recursive: true });
 
   const aspectRatio: AspectRatio = req.aspectRatio && req.aspectRatio in CANVAS ? req.aspectRatio : '1:1';
@@ -91,8 +105,35 @@ export async function generateBrandImage(req: ImageGenerationRequest): Promise<I
     };
   };
 
+  const fashion = req.fashion;
+  if (fashion?.product && fashion.shots.length > 0 && canRenderGraphics()) {
+    const layout = await renderFashionPoster(
+      {
+        layout: fashion.layout,
+        aspectRatio,
+        kit: fashion.kit,
+        product: fashion.product,
+        shots: fashion.shots,
+        headline,
+        cta: req.ctaText,
+        promises: fashion.promises,
+      },
+      [pngPath, jpgPath]
+    );
+    return respond({
+      mode: 'demo',
+      model: `orbit-fashion-${layout}`,
+      notes: `Poster "${layout}" built from real pictures of ${fashion.product.slug} (${fashion.product.source}).`,
+    });
+  }
+
   let problem = config.aiDemoMode ? 'AI demo mode is on' : 'GEMINI_API_KEY is not set';
-  if (geminiEnabled()) {
+  // Clothing is never invented by an image model: without real pictures a fashion brand gets the drawn poster.
+  // Image generation is not in the free Gemini tier (429 since 2026-12-04): only with GEMINI_IMAGES=on.
+  const imagesOn = /^(on|true|1)$/i.test(process.env.GEMINI_IMAGES ?? '');
+  if (fashion) problem = 'fashion brand without product pictures';
+  else if (geminiEnabled() && !imagesOn) problem = 'Gemini image generation is off (free tier; set GEMINI_IMAGES=on with billing)';
+  else if (geminiEnabled()) {
     try {
       const photo = await generatePhoto(promptUsed, aspectRatio);
       const photoExtension = extensionFor(photo.mimeType);

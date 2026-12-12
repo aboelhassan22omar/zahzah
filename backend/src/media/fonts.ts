@@ -3,22 +3,51 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // src/media and dist/media sit at the same depth below backend/, so one path serves both.
-export const FONTS_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../assets/fonts'
-);
+const ASSETS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../assets');
+export const FONTS_DIR = path.join(ASSETS_DIR, 'fonts');
 
-export type FontWeight = 'bold' | 'medium';
+/**
+ * A face is one font file. bold and medium (IBM Plex Sans Arabic) are always there and draw
+ * everything; the others are a brand's display faces and are optional: a missing file, or a text
+ * the face has no glyph for (the Arabic subsets have no Latin digits), falls back to Plex.
+ */
+export type FontWeight = 'bold' | 'medium' | 'amiri' | 'ruqaa';
 
-const FILE_BY_WEIGHT: Record<FontWeight, string> = {
-  bold: 'IBMPlexSansArabic-Bold.ttf',
-  medium: 'IBMPlexSansArabic-Medium.ttf',
+interface FaceFile {
+  file: string;
+  /** Joined Arabic letters are narrower than the isolated forms the cmap points at. */
+  joining?: number;
+  /** What libass looks the font up by. */
+  family: string;
+  bold: boolean;
+  /** Used when the face is missing or cannot draw a text. */
+  fallback?: FontWeight;
+}
+
+const FACES: Record<FontWeight, FaceFile> = {
+  bold: { file: path.join(FONTS_DIR, 'IBMPlexSansArabic-Bold.ttf'), family: 'IBM Plex Sans Arabic', bold: true },
+  // The Medium file's own family name: under "IBM Plex Sans Arabic" libass picked the Bold file.
+  medium: { file: path.join(FONTS_DIR, 'IBMPlexSansArabic-Medium.ttf'), family: 'IBM Plex Sans Arabic Medium', bold: false },
+  // Dar Al-Amira's storefront faces (Google Fonts, SIL OFL 1.1; see assets/brands/dar-al-amira/fonts/README.md).
+  amiri: { file: path.join(ASSETS_DIR, 'brands/dar-al-amira/fonts/Amiri-Bold.ttf'), family: 'Amiri', bold: true, fallback: 'bold', joining: 0.8 },
+  ruqaa: { file: path.join(ASSETS_DIR, 'brands/dar-al-amira/fonts/ArefRuqaa-Bold.ttf'), family: 'Aref Ruqaa', bold: true, fallback: 'bold' },
 };
 
-export const FONT_FILES = Object.values(FILE_BY_WEIGHT);
+/** The required faces: without them nothing can be typeset. */
+export const FONT_FILES = [path.basename(FACES.bold.file), path.basename(FACES.medium.file)];
 
 export function fontsAvailable(): boolean {
   return FONT_FILES.every((file) => fs.existsSync(path.join(FONTS_DIR, file)));
+}
+
+/** Every face file present on disk, for the render directory. */
+export function presentFontFiles(): string[] {
+  return [...new Set(Object.values(FACES).map((face) => face.file))].filter((file) => fs.existsSync(file));
+}
+
+export function faceStyle(weight: FontWeight): { family: string; bold: boolean; joining: number } {
+  const face = FACES[weight];
+  return { family: face.family, bold: face.bold, joining: face.joining ?? 0.86 };
 }
 
 interface FontMetrics {
@@ -29,14 +58,10 @@ interface FontMetrics {
   advance(codePoint: number): number | undefined;
 }
 
-const loaded = new Map<FontWeight, FontMetrics>();
+const loaded = new Map<FontWeight, FontMetrics | null>();
 
-/** Reads only the tables needed to measure text (head, OS/2, hhea, hmtx, cmap format 4). */
-export function fontMetrics(weight: FontWeight): FontMetrics {
-  const existing = loaded.get(weight);
-  if (existing) return existing;
-
-  const data = fs.readFileSync(path.join(FONTS_DIR, FILE_BY_WEIGHT[weight]));
+function readMetrics(file: string): FontMetrics {
+  const data = fs.readFileSync(file);
   const tables = new Map<string, number>();
   for (let i = 0, count = data.readUInt16BE(4); i < count; i += 1) {
     const record = 12 + i * 16;
@@ -81,7 +106,7 @@ export function fontMetrics(weight: FontWeight): FontMetrics {
     break;
   }
 
-  const metrics: FontMetrics = {
+  return {
     unitsPerEm,
     lineUnits,
     ascentUnits,
@@ -91,6 +116,46 @@ export function fontMetrics(weight: FontWeight): FontMetrics {
       return data.readUInt16BE(hmtx + Math.min(glyph, metricCount - 1) * 4);
     },
   };
-  loaded.set(weight, metrics);
-  return metrics;
+}
+
+function metricsOrNull(weight: FontWeight): FontMetrics | null {
+  if (!loaded.has(weight)) {
+    let metrics: FontMetrics | null = null;
+    try {
+      metrics = readMetrics(FACES[weight].file);
+    } catch (error) {
+      // Required faces must exist; an optional one simply falls back.
+      if (!FACES[weight].fallback) throw error;
+    }
+    loaded.set(weight, metrics);
+  }
+  return loaded.get(weight) ?? null;
+}
+
+/** Reads only the tables needed to measure text (head, OS/2, hhea, hmtx, cmap format 4). */
+export function fontMetrics(weight: FontWeight): FontMetrics {
+  const metrics = metricsOrNull(weight);
+  if (metrics) return metrics;
+  return fontMetrics(FACES[weight].fallback ?? 'bold');
+}
+
+/** Whether the face's file is there. */
+export function faceAvailable(weight: FontWeight): boolean {
+  return metricsOrNull(weight) !== null;
+}
+
+/**
+ * The face that will really draw `text`: the requested one when its file is present and it has a
+ * glyph for every character, else its fallback.
+ */
+export function resolveFace(weight: FontWeight, text: string): FontWeight {
+  const fallback = FACES[weight].fallback;
+  if (!fallback) return weight;
+  const metrics = metricsOrNull(weight);
+  if (!metrics) return fallback;
+  for (const char of text) {
+    if (/[\s\p{M}‌-‏]/u.test(char)) continue;
+    if (metrics.advance(char.codePointAt(0) ?? 0) === undefined) return fallback;
+  }
+  return weight;
 }

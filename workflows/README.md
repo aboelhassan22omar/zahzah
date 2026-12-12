@@ -1,6 +1,6 @@
 # زهزه workflows (n8n)
 
-Five workflows run inside the `growth-command-workflows` container (n8n 3.4.1, http://localhost:5678). Times are Africa/Cairo.
+Six workflows run inside the `growth-command-workflows` container (n8n 3.4.1, http://localhost:5678). Times are Africa/Cairo.
 
 | File | Dashboard id | Starts | What it does |
 | --- | --- | --- | --- |
@@ -9,6 +9,7 @@ Five workflows run inside the `growth-command-workflows` container (n8n 3.4.1, h
 | `03-whatsapp-24-7-autoresponder.json` | `wf-03` | `GET` and `POST /webhook/whatsapp` | Answers customers after a human typing delay, saves the lead, alerts the owner. |
 | `04-comment-to-dm-and-weekly-digest.json` | `wf-04` | Fridays 21:00. `POST /webhook/orbit-run-digest`. `GET` and `POST /webhook/social-comments` | Sends the weekly report as text and voice note. Answers price comments with the public EGP price and a private message. |
 | `05-media-buyer.json` | `wf-05` | 09:00 and 18:00 daily. `POST /webhook/orbit-run-buyer` (also right after the owner approves) | The media buyer: asks the backend to read every ad, then makes the approved budget changes and stops on Meta and reports each result. TikTok ads are not changed (marked failed with the reason). |
+| `06-messenger-instagram-dm.json` | `wf-06` | `GET` and `POST /webhook/messenger` | Private messages to the Facebook Page and the Instagram account: the same seller as WhatsApp (`/api/whatsapp/reply`), replies through the Page (token from `META_SYSTEM_USER_TOKEN`), customer saved as `messenger:<id>` / `instagram:<id>`, owner alerted on WhatsApp. Same verify token (`WHATSAPP_VERIFY_TOKEN`) and signature check (`META_APP_SECRET`). In Meta: subscribe the app to the Page `messages` field and to Instagram `messages`, callback `https://zahzah.aurexis.cc/webhook/messenger`. |
 
 ## Setup
 
@@ -20,9 +21,16 @@ docker exec growth-command-workflows sh /home/node/workflows/setup/import.sh
 docker restart growth-command-workflows
 ```
 
-The script creates the `Growth Command Postgres` credential from the container's environment, imports the 5 workflows with fixed ids and publishes them. It is safe to repeat. It overwrites changes made in the n8n editor, so export those to the JSON files first. No secret is written to this folder.
+The script creates the `Growth Command Postgres` credential from the container's environment, imports the 6 workflows with fixed ids and publishes them. It is safe to repeat. It overwrites changes made in the n8n editor, so export those to the JSON files first. No secret is written to this folder.
 
 The first visit to http://localhost:5678 asks you to create the n8n owner account. The workflows run without it, but create it before the port is reachable from outside: whoever opens the page first becomes the owner.
+
+## Online stores (2026-12-11)
+
+- A project with `store_url` sells retail: `wf-03` and `wf-06` pass `storeUrl`/`industry` to the backend, which answers from the store catalog (read every 30 minutes), takes the order in the chat, links only to the store and never promises a call. `wf-04` comment replies use the store prices when the project has no written price; Instagram private replies now go out from the linked Facebook Page.
+- Owner numbers may be written 01xxxxxxxxx, +20…, 0020… or in Arabic digits: every send normalizes them (`waNumber`). Alerts start with "زهزه:".
+- `wf-03`: a photo without text gets a polite ask to write (no alert); a voice note gets an apology and goes to a person.
+- New store orders do not pass through n8n: the store calls the backend (`POST /api/integrations/store/orders`), which alerts the owner itself.
 
 ## Rules the workflows follow
 
@@ -83,14 +91,19 @@ docker exec growth-command-database psql -U postgres -d growth_command \
 9. **TikTok.** Set `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` and `TIKTOK_REDIRECT_URI` (public https address + `/api/integrations/tiktok/callback`, registered in the TikTok app), then press **اربط تيك توك** in the dashboard's project settings. The backend stores the token encrypted and renews it before its 24 hours end; the workflows ask `GET /api/integrations/tiktok/token` each time, so n8n holds no TikTok token. If the connection ends, posts wait with the reason "Connect TikTok again". One account covers all projects; projects with another handle are skipped. Public posts need TikTok's app audit.
 10. Set `DEMO_MODE=false`, run `docker compose up -d`, and test one post, one message and one comment.
 
-### The 24-hour WhatsApp window
+### Owner alerts are free (the 24-hour window)
 
-WhatsApp delivers free text only to a phone that wrote to the business number in the last 24 hours. Replies to customers are always inside that window. Owner alerts and the Friday digest usually are not: Meta accepts the request and then drops the message. Either:
+WhatsApp delivers free text only to a phone that wrote to the business number in the last 24 hours. Replies to customers are always inside that window. Owner alerts (needs a person, deal ready, store order, Friday report) no longer call Meta from n8n: wf-03, wf-04 and wf-06 send them to the backend (`POST /api/owner-alerts`, service token), which:
 
-- create an approved template with one body variable and set `WHATSAPP_ALERT_TEMPLATE` (and `WHATSAPP_ALERT_TEMPLATE_LANG`, default `ar`). The digest is then shortened to 1,000 characters; or
-- send any message from the owner phone to the business number each day.
+- sends free text when the owner's phone wrote to the bot number in the last 24 hours;
+- otherwise keeps the alert, puts a "التنبيهات مستنية رسالة منك" notice on the dashboard, and delivers every waiting alert (compact) the moment the owner writes;
+- always shows it in the dashboard notifications.
 
-The voice note has no template form, so it only arrives inside the window. `sent_at` means Meta accepted the message, not that it was read.
+**The owner sends any message (e.g. "صباح الخير") from his alert phone to the bot number once a day.** The bot recognises his number (any project's deal, escalation or Friday report phone, or `OWNER_PHONE`) and answers with his waiting alerts or a short status, never the sales flow; no lead is saved for him. `WHATSAPP_ALERT_TEMPLATE` is optional and paid per message; when set, it is used only when the window is closed. The voice note follows the Friday report only when the text went out right away.
+
+### Competitor radar
+
+The backend (not n8n) searches with Gemini + Google Search every Saturday from 10:00 Cairo, and when the owner presses "دوّر دلوقتي" on the competitors screen. Two searches per run, at most one manual run per 6 hours. `COMPETITOR_RADAR=off` keeps only the button. With the free key, Google may refuse search (429); the screen then says so in Arabic and it retries the next day.
 
 ### Optional variables
 
@@ -99,6 +112,7 @@ The voice note has no template form, so it only arrives inside the window. `sent
 | `META_GRAPH_VERSION` | Graph API version for every call, default `v26.0` |
 | `META_APP_SECRET` | Signature check on both Meta webhooks |
 | `PUBLIC_MEDIA_BASE_URL` | Turns stored `/media/...` paths into public addresses |
-| `WHATSAPP_ALERT_TEMPLATE`, `WHATSAPP_ALERT_TEMPLATE_LANG` | Template for owner alerts and the digest |
+| `WHATSAPP_ALERT_TEMPLATE`, `WHATSAPP_ALERT_TEMPLATE_LANG` | Optional, paid: template for owner alerts when the owner has not written in 24 hours (backend only) |
+| `OWNER_PHONE` | Also counts as the owner's number for the bot (wf-03) |
 
 These must also be listed under the `workflows` service in `docker-compose.yml`, otherwise n8n does not see them.

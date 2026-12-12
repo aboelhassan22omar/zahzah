@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Image as ImageIcon, Play } from 'lucide-react';
+import { Download, Image as ImageIcon, Play } from 'lucide-react';
 import type { ContentPost, Project } from '../../types/domain';
 import { useOrbit } from '../../app/OrbitContext';
 import { cx } from '../../lib/format';
@@ -106,7 +106,11 @@ export function PostVisual({ post, thumb, className }: { post: ContentPost; thum
           project={project}
           brandName={projectName(post.projectId)}
           failed={Boolean(post.assetUrl)}
-          label={isReel ? tr('Draft video', 'فيديو مبدئي') : tr('Draft picture', 'صورة مبدئية')}
+          label={
+            post.assetUrl
+              ? isReel ? tr('Draft video', 'فيديو مبدئي') : tr('Draft picture', 'صورة مبدئية')
+              : isReel ? tr('Video on its way', 'الفيديو بيتجهز…') : tr('Picture on its way', 'الصورة بتتجهز…')
+          }
         />
       )}
       {post.assetUrl && !src && (
@@ -115,5 +119,23 @@ export function PostVisual({ post, thumb, className }: { post: ContentPost; thum
         </p>
       )}
     </div>
+  );
+}
+
+/** Saves the finished picture or video, ready to post or to use in an ad as it is. */
+export function DownloadMedia({ post, className }: { post: ContentPost; className?: string }) {
+  const { tr } = useOrbit();
+  if (!post.assetUrl) return null;
+  const isReel = post.mediaType === 'short_video';
+  const file = post.assetUrl.split('?')[0].split('/').pop() || (isReel ? 'video.mp4' : 'post.jpg');
+  return (
+    <a
+      href={post.assetUrl}
+      download={file}
+      className={cx('inline-flex h-11 items-center justify-center gap-2 rounded-full bg-raised px-5 text-[0.9375rem] font-medium text-ink transition-colors hover:bg-hover active:scale-[0.97]', className)}
+    >
+      <Download className="size-4" aria-hidden />
+      {isReel ? tr('Download the video', 'نزّل الفيديو') : tr('Download the picture', 'نزّل الصورة')}
+    </a>
   );
 }

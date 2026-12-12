@@ -72,7 +72,7 @@ export async function findProject(idOrSlug: string): Promise<Project> {
 
 export type ProjectFields = Partial<
   Omit<NewProjectInput, 'postingCadencePerDay'> &
-    Pick<Project, 'fbPageUrl' | 'igProfileUrl' | 'tiktokProfileUrl' | 'brandAccent' | 'brandStyle' | 'salesFacts'> & { postingCadencePerDay: number }
+    Pick<Project, 'fbPageUrl' | 'igProfileUrl' | 'tiktokProfileUrl' | 'brandAccent' | 'brandStyle' | 'salesFacts' | 'storeUrl'> & { postingCadencePerDay: number }
 >;
 
 function projectColumns(fields: ProjectFields): ColumnValues {
@@ -102,6 +102,7 @@ function projectColumns(fields: ProjectFields): ColumnValues {
     ig_profile_url: clearable(fields.igProfileUrl),
     tiktok_handle: clearable(fields.tiktokHandle),
     tiktok_profile_url: clearable(fields.tiktokProfileUrl),
+    store_url: clearable(fields.storeUrl),
     posting_cadence_per_day: fields.postingCadencePerDay,
   };
 }

@@ -163,3 +163,195 @@ ${knowsProfile ? `${ASK_START} النهارده؟` : `${ASK_PROFILE}، والم�
     stage: 'offer', dealReady: false, status: 'qualified', summary: `قال عن مكانه: "${quote}"، وعرضنا عليه يبدأ.`,
   };
 }
+
+// --- Retail: a shop selling pieces to women (owner, 2026-12-11, دار الأميرة) ------------------------
+// Understand the need, recommend, take the order one detail per message, confirm. Everything stays on
+// WhatsApp: no calls are ever promised ("هنأكد معاكي هنا على واتساب").
+
+export type SalesFlow = 'b2b' | 'retail';
+
+/** A project with an online store, or one that sells clothes, sells retail; the rest uses the B2B ladder. */
+export function salesFlowOf(project: { industry?: string | null; storeUrl?: string | null }): SalesFlow {
+  if (project.storeUrl?.trim()) return 'retail';
+  return /(حجاب|نقاب|خمار|طرح|ملابس|لبس|أزياء|ازياء|فساتين|عبايات|fashion|cloth|apparel|boutique|بوتيك)/i.test(project.industry ?? '') ? 'retail' : 'b2b';
+}
+
+export interface ShopProduct {
+  name: string;
+  url?: string;
+  /** As the customer should read it: "350 جنيه" or "430 جنيه بدون نقاب، 550 جنيه بالنقاب". */
+  price?: string;
+  colors?: string;
+}
+
+export interface ShopShipping {
+  governorates: string[];
+  fee: string;
+  days?: string;
+}
+
+export interface ShopInfo {
+  products?: ShopProduct[];
+  shipping?: ShopShipping[];
+  payment?: string[];
+  storeUrl?: string;
+}
+
+/** The order details, asked one per message in this order. Each question is also its marker. */
+export const ORDER_STEPS = [
+  { key: 'piece', ask: 'تحبي أنهي قطعة بالظبط؟' },
+  { key: 'color', ask: 'تحبيها بأنهي لون؟' },
+  { key: 'qty', ask: 'محتاجة كام قطعة؟' },
+  { key: 'name', ask: 'اسم حضرتك إيه؟' },
+  { key: 'phone', ask: 'رقم موبايلك إيه؟' },
+  { key: 'governorate', ask: 'ساكنة في أنهي محافظة؟' },
+  { key: 'address', ask: 'ابعتيلي العنوان بالتفصيل (المنطقة والشارع ورقم العمارة).' },
+] as const;
+export type OrderKey = (typeof ORDER_STEPS)[number]['key'];
+export const ASK_NEED = 'بتدوري على خمار ولا نقاب ولا طرحة؟';
+export const ASK_ORDER = 'تحبي أسجلك الطلب هنا على واتساب؟';
+export const ASK_CONFIRM = 'أأكدلك الطلب كده؟';
+export const ON_WHATSAPP = 'هنأكد معاكي هنا على واتساب';
+
+const WANTS = /(عايزه|عاوزه|عايزة|عاوزة|اطلب|أطلب|احجز|أحجز|هاخد|هشتري|اشتري|أشتري|عايز|عاوز)/;
+const SHIPPING_Q = /(شحن|توصيل|يوصل|توصل|هيوصل|بتوصلوا|بتشحنوا|مصاريف)/;
+const PAYMENT_Q = /(دفع|ادفع|أدفع|كاش|فودافون|انستاباي|إنستاباي|فيزا|تحويل)/;
+const SITE_Q = /(الموقع|ويبسايت|اللينك|لينك|اونلاين|أونلاين|من النت)/;
+const PRICE_Q = /(سعر|اسعار|أسعار|بكام|تمن|كام جنيه|price|how much)/i;
+const EXCHANGE_Q = /(استبدال|ابدل|أبدل|تبديل|ترجيع|ارجع|أرجع|مرتجع)/;
+const TRACK_Q = /(طلبي|اوردر|أوردر|الطلب فين|وصل امتى|وصل إمتى|رقم الطلب|تتبع)/;
+
+/** The product the text names best, by shared words. */
+export function matchProduct(text: string, products: ShopProduct[] = []): ShopProduct | null {
+  const asked = new Set(keywords(text));
+  let best: { p: ShopProduct; score: number } | null = null;
+  for (const p of products) {
+    const words = keywords(p.name).filter((w) => w.length > 2);
+    const score = words.filter((w) => asked.has(w) || [...asked].some((a) => a.length > 3 && (a.startsWith(w) || w.startsWith(a)))).length;
+    if (score > 0 && (!best || score > best.score)) best = { p, score };
+  }
+  return best?.p ?? null;
+}
+
+function shippingFor(text: string, shipping: ShopShipping[] = []): { gov: string; zone: ShopShipping } | null {
+  const said = normalizeAr(text);
+  for (const zone of shipping) {
+    for (const gov of zone.governorates) if (said.includes(normalizeAr(gov))) return { gov, zone };
+  }
+  return null;
+}
+
+/** What she already told us, read from the questions we asked and her answers right after them. */
+export function orderSoFar(history: Turn[], message: string, shop: ShopInfo = {}): Partial<Record<OrderKey, string>> {
+  const order: Partial<Record<OrderKey, string>> = {};
+  const turns: Turn[] = [...history, { from: 'customer', text: message }];
+  for (let i = 0; i < turns.length - 1; i += 1) {
+    const step = turns[i].from === 'business' ? ORDER_STEPS.find((s) => turns[i].text.includes(s.ask)) : undefined;
+    const answer = turns[i + 1];
+    if (!step || answer.from !== 'customer') continue;
+    const value = answer.text.trim();
+    if (!value || /[?؟]/.test(value)) continue;
+    if (step.key === 'phone' && (value.replace(/[^\d٠-٩]/g, '').length < 10)) continue;
+    order[step.key] = value.slice(0, 200);
+  }
+  if (!order.piece) {
+    const named = [...turns].reverse().find((t) => t.from === 'customer' && matchProduct(t.text, shop.products));
+    if (named) order.piece = matchProduct(named.text, shop.products)!.name;
+  }
+  return order;
+}
+
+function orderLines(order: Partial<Record<OrderKey, string>>, shop: ShopInfo): string {
+  const ship = order.governorate ? shippingFor(order.governorate, shop.shipping) : null;
+  return [
+    `- ${order.qty ?? '1'} × ${order.piece}${order.color ? ` (${order.color})` : ''}`,
+    `الاسم: ${order.name}`,
+    `الموبايل: ${order.phone}`,
+    `العنوان: ${order.governorate}، ${order.address}`,
+    ship ? `الشحن لـ${ship.gov}: ${ship.zone.fee}${ship.zone.days ? ` (بيوصل في ${ship.zone.days})` : ''}` : '',
+    shop.payment?.length ? `الدفع: ${shop.payment.join(' أو ')}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** An answer to her question from the shop data and the owner's facts, or null. */
+function shopAnswer(message: string, facts: string[], shop: ShopInfo, price?: string): string | null {
+  const product = matchProduct(message, shop.products);
+  if (product && (PRICE_Q.test(message) || isQuestion(message))) {
+    return [
+      `${product.name}${product.price ? ` سعرها ${product.price}` : ''}.`,
+      product.colors ? `متاحة بالألوان دي: ${product.colors}.` : '',
+      product.url ? `تفاصيلها وصورها هنا: ${product.url}` : '',
+    ].filter(Boolean).join('\n');
+  }
+  if (SHIPPING_Q.test(message)) {
+    const ship = shippingFor(message, shop.shipping);
+    if (ship) return `الشحن لـ${ship.gov} ${ship.zone.fee}${ship.zone.days ? `، وبيوصل في ${ship.zone.days}` : ''}.`;
+    if (shop.shipping?.length) return `بنشحن لكل المحافظات، والسعر حسب المحافظة: ${shop.shipping.map((z) => `${z.governorates.slice(0, 2).join(' و')}${z.governorates.length > 2 ? ' وغيرها' : ''} ${z.fee}`).join('، ')}.`;
+  }
+  if (PAYMENT_Q.test(message) && shop.payment?.length) return `الدفع ${shop.payment.join(' أو ')}.`;
+  if (SITE_Q.test(message) && shop.storeUrl) return `تقدري تطلبي من الموقع: تختاري القطعة واللون وتضيفيها للسلة وتكملي الطلب: ${shop.storeUrl}\nأو أسجلهولك أنا هنا على طول.`;
+  if (PRICE_Q.test(message) && price) return price;
+  const fact = bestFact(message, facts);
+  return fact;
+}
+
+/** One step of the retail sale. The caller already handled complaints and requests for a person. */
+export function retailReply(input: { brand: string; price?: string; facts: string[]; history: Turn[]; message: string; shop?: ShopInfo }): SalesAnswer {
+  const { brand, price, facts, history } = input;
+  const shop = input.shop ?? {};
+  const message = input.message.trim();
+  const lastOurs = [...history].reverse().find((t) => t.from === 'business')?.text ?? '';
+  const order = orderSoFar(history, message, shop);
+  const inOrder = ORDER_STEPS.some((s) => lastOurs.includes(s.ask)) || lastOurs.includes(ASK_CONFIRM);
+  const next = ORDER_STEPS.find((s) => !order[s.key]);
+  const quote = message.replace(/\s+/g, ' ').slice(0, 70);
+
+  if (lastOurs.includes(ASK_CONFIRM) && YES.test(message)) {
+    return {
+      reply: `تمام، طلبك اتسجل ✅ ${ON_WHATSAPP} على التفاصيل وميعاد التوصيل. شكراً إنك اخترتي ${brand} 🌸`,
+      stage: 'won', dealReady: true, status: 'qualified',
+      summary: `أكدت طلب: ${order.qty ?? '1'} × ${order.piece ?? '؟'}${order.color ? ` (${order.color})` : ''}، ${order.name ?? ''}، ${order.phone ?? ''}، ${order.governorate ?? ''}، ${order.address ?? ''}.`,
+    };
+  }
+  if (lastOurs.includes(ASK_CONFIRM) && NO.test(message)) {
+    return { reply: 'ولا يهمك 🌸 قوليلي تحبي تغيّري إيه في الطلب؟', stage: 'close', dealReady: false, status: 'qualified', summary: 'عايزة تغيّر حاجة في الطلب.' };
+  }
+  if (lastOurs.includes(ASK_ORDER) && NO.test(message)) {
+    return {
+      reply: `ولا يهمك، خدي وقتك.${shop.storeUrl ? ` ولو حابة تطلبي بنفسك من الموقع: ${shop.storeUrl}` : ''}`,
+      stage: 'answer', dealReady: false, status: 'contacted', summary: 'لسه بتفكر.',
+    };
+  }
+
+  const nextStep = next ? next.ask : `ده طلبك:\n${orderLines(order, shop)}\n\n${ASK_CONFIRM}`;
+  if (EXCHANGE_Q.test(message) || TRACK_Q.test(message)) {
+    // Policy questions are answered by the owner's facts; the case itself is handled by a person on WhatsApp.
+    const fact = bestFact(message, facts);
+    return {
+      reply: `${fact ? `${fact}\n` : ''}ابعتيلي رقم الطلب أو اسمك ورقمك، والفريق هيراجعه و${ON_WHATSAPP}.`,
+      stage: 'answer', dealReady: false, status: 'contacted', summary: `سألت: "${quote}".`,
+    };
+  }
+  if (isQuestion(message) || PRICE_Q.test(message) || SHIPPING_Q.test(message)) {
+    const answer = shopAnswer(message, facts, shop, price);
+    const then = inOrder ? nextStep : matchProduct(message, shop.products) ? ASK_ORDER : ASK_NEED;
+    return {
+      reply: `${answer ?? `سؤال حلو، هتأكدلك منه و${ON_WHATSAPP}.`}\n\n${then}`,
+      stage: inOrder ? 'close' : 'offer', dealReady: false, status: inOrder ? 'qualified' : 'contacted',
+      summary: answer ? `سألت: "${quote}"، وجاوبناها.` : `سألت: "${quote}"، ومحتاجة رد من الفريق.`,
+    };
+  }
+  const startsOrder = (lastOurs.includes(ASK_ORDER) && YES.test(message)) || WANTS.test(message) || Boolean(matchProduct(message, shop.products));
+  if (inOrder || startsOrder) {
+    const opening = !inOrder && order.piece ? `تمام، ${order.piece} 🌸 ` : inOrder ? '' : 'تمام 🌸 ';
+    return {
+      reply: `${opening}${nextStep}`.trim(),
+      stage: 'close', dealReady: false, status: 'qualified',
+      summary: next ? `بتطلب، وسألناها: ${next.ask}` : 'بعتنالها ملخص الطلب تأكده.',
+    };
+  }
+  return {
+    reply: `أهلاً بيكي في ${brand} 🌸${price ? `\n${price}` : ''}\n${ASK_NEED}`,
+    stage: 'qualify', dealReady: false, status: 'new', summary: `كتبت: "${quote}".`,
+  };
+}

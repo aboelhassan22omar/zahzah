@@ -83,4 +83,17 @@ export const WORKFLOWS: WorkflowDefinition[] = [
     scheduleLabelAr: 'كل يوم 9 الصبح و6 بالليل',
     runWebhook: '/webhook/orbit-run-buyer',
   },
+  {
+    id: 'wf-06',
+    filename: '06-messenger-instagram-dm.json',
+    name: 'Messenger & Instagram Seller',
+    nameAr: 'الرد على رسايل ماسنجر وإنستجرام',
+    description:
+      'Answers Facebook Page and Instagram direct messages with the same AI seller as WhatsApp, and alerts the owner when a customer needs a person or confirms an order.',
+    descriptionAr: 'بيرد على رسايل الصفحة وإنستجرام بنفس البياع بتاع واتساب، ويقولك لو حد محتاجك أو أكد طلب.',
+    triggerType: 'webhook',
+    scheduleLabel: 'On every Messenger or Instagram message',
+    scheduleLabelAr: 'مع كل رسالة على ماسنجر أو إنستجرام',
+    runWebhook: null,
+  },
 ];

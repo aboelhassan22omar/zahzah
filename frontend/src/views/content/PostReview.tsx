@@ -5,7 +5,7 @@ import { useOrbit } from '../../app/OrbitContext';
 import { PLATFORM_NAME, PlatformMark } from '../../ui/PlatformMark';
 import { Badge, Button, Field, Input, Modal, Textarea } from '../../ui';
 import { cx } from '../../lib/format';
-import { PostVisual } from './PostVisual';
+import { DownloadMedia, PostVisual } from './PostVisual';
 import { brandMark } from './brandPalette';
 import { formatName, isLate, isQueued, parseHashtags, parseScene, sayWhen, type Tr } from './posts';
 
@@ -280,6 +280,7 @@ export function PostSheet({ post, draft, setDraft, note, setNote, locked, approv
           )}
           <RevisionLine post={post} />
           <PostVisual post={post} className={cx('mx-auto rounded-control', post.mediaType === 'short_video' ? 'max-w-56' : 'max-w-72')} />
+          <div className="flex justify-center"><DownloadMedia post={post} /></div>
           <PostCopy post={post} />
         </div>
       )}

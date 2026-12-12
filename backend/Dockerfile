@@ -14,7 +14,11 @@ RUN npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 
-RUN apk add --no-cache ffmpeg wget
+RUN apk add --no-cache ffmpeg wget \
+  # Posters and story reels need these FFmpeg filters (libass text and shapes, cards, zoom, masks).
+  && for f in ass perspective alphamerge overlay crop fade amix; do \
+       ffmpeg -hide_banner -filters 2>/dev/null | grep -qE "^ [.A-Z|]+ $f " || { echo "ffmpeg lacks the $f filter"; exit 1; }; \
+     done
 
 ENV NODE_ENV=production
 ENV SERVICES_PORT=4000

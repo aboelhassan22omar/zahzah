@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { Check, ExternalLink, Minus, Plus } from 'lucide-react';
+import { Check, ExternalLink, Minus, Plus, Search, TriangleAlert } from 'lucide-react';
 import { useOrbit } from '../../app/OrbitContext';
 import { PLATFORM_NAME } from '../../ui/PlatformMark';
 import { Button, Field, Input, Modal, Panel, Select, Textarea, TypingDots } from '../../ui';
 import { cx, fmtDay, fmtNumber } from '../../lib/format';
-import type { CompetitorProfile, Platform } from '../../types/domain';
-import { Answer, CopyButton, FoldRow, More, type BrandPageProps } from './shared';
+import type { CompetitorProfile, CompetitorRadarState, Platform } from '../../types/domain';
+import { Answer, CopyButton, FoldRow, More, Note, type BrandPageProps } from './shared';
 
 const PLATFORMS: Platform[] = ['instagram', 'facebook', 'tiktok'];
 const HOST: Record<Platform, string> = { instagram: 'instagram.com/', facebook: 'facebook.com/', tiktok: 'tiktok.com/@' };
@@ -31,12 +31,16 @@ export function CompetitorsPage({ brand }: BrandPageProps) {
   const top = rows[0];
   const idea = top && (top.aiUpgradeRecommendations.find((r) => r.area === 'content') ?? top.aiUpgradeRecommendations[0]);
   const views = (n: number) => fmtNumber(n, locale);
+  const radar = state.competitorRadar?.find((r) => r.projectId === brand.id);
 
   return (
     <>
+      <RadarCard brand={brand} radar={radar} />
+
       {!top ? (
+        radar?.patterns ? null : 
         <Answer>
-          {tr('You aren’t watching anyone yet. Add one, and see what works for him and what to do about it.', 'لسه مش متابع حد. ضيف واحد، وهتعرف إيه اللي نجح معاه وتعمل إيه قصاده.')}
+          {tr('Nobody found yet. Press search, or add one yourself.', 'لسه مفيش منافسين. دوّر على النت، أو ضيف واحد بنفسك.')}
         </Answer>
       ) : (
         <Answer note={idea && <>{tr('You could do this: ', 'تقدر تعمل قصاده: ')}<bdi>{pick(idea.title, idea.titleAr)}</bdi></>}>
@@ -68,7 +72,7 @@ export function CompetitorsPage({ brand }: BrandPageProps) {
         </Panel>
       )}
 
-      <Button variant="primary" icon={Plus} onClick={() => setAdding(true)} className="max-sm:w-full">{tr('Add a competitor', 'ضيف منافس')}</Button>
+      <Button icon={Plus} onClick={() => setAdding(true)} className="max-sm:w-full">{tr('Add a competitor', 'ضيف منافس')}</Button>
 
       {adding && (
         <AddDialog
@@ -118,6 +122,7 @@ function Detail({ competitor: c, onRemove }: { competitor: CompetitorProfile; on
         <section>
           <h3 className="font-semibold">{tr(`His best video, on ${PLATFORM_NAME[v.platform].en}`, `أحسن فيديو عنده، على ${PLATFORM_NAME[v.platform].ar}`)}</h3>
           <p className="mt-1 max-w-[60ch] [overflow-wrap:anywhere]"><bdi>{pick(v.title, v.titleAr)}</bdi></p>
+          {v.url && <SafeLink href={v.url}>{tr('Watch it', 'شوفه')}</SafeLink>}
           <p className="mt-1 max-w-[60ch] text-ink-2 [overflow-wrap:anywhere]">{tr('Why it worked: ', 'نجح ليه: ')}<bdi>{pick(v.whyItWentViral, v.whyItWentViralAr)}</bdi></p>
         </section>
       )}
@@ -136,6 +141,92 @@ function Detail({ competitor: c, onRemove }: { competitor: CompetitorProfile; on
         <p className="text-sm text-ink-3">{tr(`Looked at on ${fmtDay(c.analyzedAt, locale)}`, `آخر مرة بصينا عليه ${fmtDay(c.analyzedAt, locale)}`)}</p>
       </More>
     </>
+  );
+}
+
+/** Links found on the internet: https only, opened outside the dashboard. */
+function SafeLink({ href, children }: { href: string; children: string }) {
+  const safe = /^https:\/\//i.test(href) ? href : null;
+  if (!safe) return null;
+  return (
+    <a href={safe} target="_blank" rel="noreferrer noopener" className="mt-1 inline-flex items-center gap-1.5 text-sm text-accent-ink hover:underline">
+      {children}
+      <ExternalLink className="size-3.5" aria-hidden />
+    </a>
+  );
+}
+
+/** The competitor radar: searches the internet by itself every Saturday, or now. */
+function RadarCard({ brand, radar }: BrandPageProps & { radar?: CompetitorRadarState }) {
+  const { tr, locale, run, isPending } = useOrbit();
+  const busy = isPending('competitor-radar');
+  const p = radar?.patterns;
+  const search = () =>
+    void run((r) => r.runCompetitorRadar(brand.id), { key: 'competitor-radar', success: tr('Done', 'خلصنا التدوير') });
+
+  return (
+    <div className="space-y-4">
+      {p ? (
+        <Answer note={tr(`Searched the internet on ${fmtDay(p.updatedAt, locale)}. It searches again every Saturday by itself.`, `دورنا على النت ${fmtDay(p.updatedAt, locale)}، وبيدوّر تاني لوحده كل سبت.`)}>
+          {p.summaryAr.split('\n').map((line) => <span key={line} className="block"><bdi>{line}</bdi></span>)}
+        </Answer>
+      ) : (
+        <Answer note={tr('It looks for shops like yours on Facebook, Instagram and TikTok and their videos that worked. Every Saturday by itself.', 'بيدوّر على المحلات اللي زيك على فيسبوك وإنستجرام وتيك توك، وفيديوهاتهم اللي نجحت. كل سبت لوحده.')}>
+          {radar?.status === 'running' || busy ? tr('Searching the internet now…', 'بيدوّر على النت دلوقتي…') : tr('Nothing found on the internet yet.', 'لسه مدورناش على النت.')}
+        </Answer>
+      )}
+      {radar?.error && <Note icon={TriangleAlert} tone="warn"><bdi>{radar.error}</bdi></Note>}
+      {p && (
+        <More label={tr('What works for them?', 'إيه اللي شغال عندهم؟')}>
+          {p.hooks.length > 0 && (
+            <section>
+              <h3 className="font-semibold">{tr('How their videos start', 'فيديوهاتهم بتبدأ إزاي')}</h3>
+              <ul className="mt-3 space-y-4">
+                {p.hooks.map((h) => (
+                  <li key={h.text}>
+                    <p className="max-w-[60ch] font-medium [overflow-wrap:anywhere]">«<bdi>{h.text}</bdi>»</p>
+                    {h.why && <p className="mt-0.5 max-w-[60ch] text-ink-2 [overflow-wrap:anywhere]"><bdi>{h.why}</bdi></p>}
+                    {h.exampleUrl && <SafeLink href={h.exampleUrl}>{tr('See an example', 'شوف مثال')}</SafeLink>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {p.ideas.length > 0 && (
+            <section>
+              <h3 className="font-semibold">{tr('Ideas for you', 'أفكار ليك')}</h3>
+              <ul className="mt-3 space-y-4">
+                {p.ideas.map((idea) => (
+                  <li key={idea}>
+                    <p className="max-w-[60ch] [overflow-wrap:anywhere]"><bdi>{idea}</bdi></p>
+                    <div className="mt-2"><CopyButton text={idea} label={tr('Copy the idea', 'انسخ الفكرة')} /></div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <PatternList title={tr('Videos that work', 'شكل الفيديوهات اللي بتنجح')} items={p.formats.map((f) => [f.format, f.length, f.why].filter(Boolean).join('، '))} />
+          <PatternList title={tr('What they talk about', 'بيتكلموا في إيه')} items={p.angles} />
+          <PatternList title={tr('What customers ask in the comments', 'العملاء بيسألوا في الكومنتات عن')} items={p.commentThemes} />
+          <PatternList title={tr('How they end', 'بيختموا بإيه')} items={p.closingLines} />
+          <PatternList title={tr('Avoid', 'ابعد عن')} items={p.avoid} />
+          {p.sources.length > 0 && <p className="text-sm text-ink-3">{tr(`From ${p.sources.length} pages found on Google.`, `من ${p.sources.length} صفحة لقيناها على جوجل.`)}</p>}
+        </More>
+      )}
+      <Button variant="primary" icon={Search} loading={busy} onClick={search} className="max-sm:w-full">{busy ? tr('Searching, up to 2 minutes', 'بيدوّر، ممكن ياخد دقيقتين') : tr('Search now', 'دوّر دلوقتي')}</Button>
+    </div>
+  );
+}
+
+function PatternList({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <section>
+      <h3 className="font-semibold">{title}</h3>
+      <ul className="mt-2 list-disc space-y-1.5 ps-5 text-ink-2">
+        {items.map((x) => <li key={x} className="[overflow-wrap:anywhere]"><bdi>{x}</bdi></li>)}
+      </ul>
+    </section>
   );
 }
 

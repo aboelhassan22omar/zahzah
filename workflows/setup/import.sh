@@ -6,8 +6,8 @@
 set -eu
 
 DIR=$(cd "$(dirname "$0")/.." && pwd)
-IDS="orbitContent0001 orbitMetrics0002 orbitWhatsapp003 orbitDigest00004 orbitBuyer000005"
-FILES="01-daily-content-autopost.json 02-social-and-ads-metrics-sync.json 03-whatsapp-24-7-autoresponder.json 04-comment-to-dm-and-weekly-digest.json 05-media-buyer.json"
+IDS="orbitContent0001 orbitMetrics0002 orbitWhatsapp003 orbitDigest00004 orbitBuyer000005 orbitMessenger06"
+FILES="01-daily-content-autopost.json 02-social-and-ads-metrics-sync.json 03-whatsapp-24-7-autoresponder.json 04-comment-to-dm-and-weekly-digest.json 05-media-buyer.json 06-messenger-instagram-dm.json"
 
 if [ -z "${ORBIT_PG_USER:-}" ] || [ -z "${ORBIT_PG_PASSWORD:-}" ] || [ -z "${ORBIT_PG_DB:-}" ]; then
   echo "ORBIT_PG_USER, ORBIT_PG_PASSWORD or ORBIT_PG_DB is missing. Recreate the container with: docker compose up -d workflows" >&2
@@ -39,7 +39,7 @@ run() {
 echo "1/3 Saving the Postgres credential"
 run import:credentials --input="$TMP/credential.json"
 
-echo "2/3 Importing 5 workflows"
+echo "2/3 Importing 6 workflows"
 for file in $FILES; do run import:workflow --input="$DIR/$file"; done
 
 echo "3/3 Publishing"
@@ -50,5 +50,5 @@ for id in $IDS; do
   grep -q "$id" "$TMP/active" || { echo "Workflow $id is not active after the import" >&2; exit 1; }
 done
 
-echo "Done. All 5 workflows are published."
+echo "Done. All 6 workflows are published."
 echo "Now (re)start n8n so it picks them up."

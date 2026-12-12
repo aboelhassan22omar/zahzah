@@ -3,6 +3,7 @@ import { query, withTransaction } from '../db/pool.js';
 import type { CompetitorProfile, NewCompetitorInput } from './domain.js';
 import { findProject } from './mutations.js';
 import { addDays, cairoDay } from './time.js';
+import { winningPatternsDigest } from '../intel/competitorRadar.js';
 
 const UPGRADE_TITLES = {
   product: { en: 'Product upgrade', ar: 'تطوير المنتج' },
@@ -101,9 +102,12 @@ export async function createWeeklyReport(idOrSlug: string): Promise<void> {
   // Arabic: these sentences go into the owner's report as they are.
   const topVideoTitle = topPost?.title ?? 'مفيش بوست نزل الأسبوع ده';
   const autoLearnedHook = project.autoLearnedBestHook ?? 'لسه مفيش فيديوهات كفاية نتعلم منها';
-  const competitorSummary = competitor
-    ? `${competitor.name}: "${competitor.top_viral_video_title}" (${competitor.top_viral_views.toLocaleString('en-US')} مشاهدة).`
-    : 'لسه مفيش منافسين بنتابعهم.';
+  // The radar's "winning patterns" (Gemini + Google Search, every Saturday) come first; views only when a source stated them.
+  const patterns = await winningPatternsDigest(project.id);
+  const best = competitor
+    ? `${competitor.name}: "${competitor.top_viral_video_title}"${competitor.top_viral_views > 0 ? ` (${competitor.top_viral_views.toLocaleString('en-US')} مشاهدة)` : ''}.`
+    : '';
+  const competitorSummary = [patterns, best].filter(Boolean).join(' ') || 'لسه مفيش منافسين بنتابعهم.';
 
   const digest = await generateWeeklyDigest({
     projectSlug: project.slug,

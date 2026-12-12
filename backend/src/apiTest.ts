@@ -300,8 +300,8 @@ test('bootstrap matches the dashboard shapes and the demo content is complete', 
     assert.ok(minutes > 5 && minutes < 60, `${lead.customerName} waits ${minutes} min`);
   }
   assert.ok(s.leads.every((l) => ['deterministic_bot', 'claude_ai'].includes(l.handledBy)));
-  assert.deepEqual(s.workflows.map((w) => w.id), ['wf-01', 'wf-02', 'wf-03', 'wf-04', 'wf-05']);
-  assert.ok(s.workflows.filter((w) => w.id !== 'wf-05').every((w) => w.lastRunAt && w.successRate > 90 && w.avgDurationMs > 0 && !('runWebhook' in w)));
+  assert.deepEqual(s.workflows.map((w) => w.id), ['wf-01', 'wf-02', 'wf-03', 'wf-04', 'wf-05', 'wf-06']);
+  assert.ok(s.workflows.filter((w) => !['wf-05', 'wf-06'].includes(w.id)).every((w) => w.lastRunAt && w.successRate > 90 && w.avgDurationMs > 0 && !('runWebhook' in w)));
   assert.ok(Array.isArray(s.buyerActions));
   assert.deepEqual(s.projects.map((p) => [p.mediaBuyerMode, p.adMonthlyBudgetEgp]), [['suggest', 25000], ['suggest', 12000]]);
   assert.ok(s.workflowRuns.every((r) => r.summary && /^wf-0[1-4]$/.test(r.workflowId)));

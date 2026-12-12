@@ -1,12 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { ThinkingLevel } from '@google/genai';
+import { ApiError as GeminiApiError, ThinkingLevel, type GenerateContentResponse } from '@google/genai';
 import { config } from '../config/env.js';
 import { describeError, UnusableOutputError } from './errors.js';
 import { currentGeminiModel, geminiClient, geminiEnabled } from './geminiClient.js';
 
 export type JsonSchema = Record<string, unknown>;
 
-/** Object schema in the subset Claude and Gemini both accept: all keys required, no extras. */
+/** Object schema in the subset Gemini (and Claude) accept: all keys required, no extras. */
 export function objectSchema(properties: Record<string, JsonSchema>): JsonSchema {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
 }
@@ -60,22 +60,109 @@ async function askClaude(task: JsonTask<unknown>): Promise<{ text: string; model
   return { text, model: message.model };
 }
 
-/** Answers when the main Gemini model is overloaded, which happens for minutes at a time. */
-const GEMINI_BACKUP_MODEL = 'gemini-flash-lite-latest';
+/**
+ * Answers when the main Gemini model is overloaded or out of free quota. "gemini-flash-lite-latest" follows
+ * Google's newest lite model (gemini-3.5-flash-lite on 2026-12-12); both are on the free tier of an
+ * AI Studio key. GEMINI_BACKUP_MODEL overrides it.
+ */
+export const GEMINI_BACKUP_MODEL = process.env.GEMINI_BACKUP_MODEL?.trim() || 'gemini-flash-lite-latest';
+
+// --- Free-tier pacing ------------------------------------------------------------------------------
+// A free AI Studio key allows a few requests per minute per model and a daily count (Google changes the
+// numbers; see https://aistudio.google.com/rate-limit). We stay under GEMINI_RPM per model, wait a little
+// for a free slot instead of failing, and after a 429 leave that model alone until Google says it is free
+// again, so nothing is wasted on calls that would be refused.
+
+const RPM = Math.max(1, Number.parseInt(process.env.GEMINI_RPM ?? '', 10) || 8);
+const WINDOW_MS = 60_000;
+const recent = new Map<string, number[]>();
+const resting = new Map<string, number>();
+
+export const geminiRestKey = (model: string, withTools: boolean): string => (withTools ? `${model}+tools` : model);
+
+/** When the model (or model+tools) may be called again after a 429 (epoch ms), or 0. */
+export function geminiRestingUntil(model: string): number {
+  const until = resting.get(model) ?? 0;
+  return until > Date.now() ? until : 0;
+}
+
+/** Reads Google's 429: "retryDelay": "37s", and whether the daily quota is gone. */
+export function cooldownAfter429(message: string): number {
+  const retry = /retryDelay"?\s*[:=]\s*"?(\d+(?:\.\d+)?)s/i.exec(message);
+  if (/PerDay|per day|daily/i.test(message)) return 60 * 60_000; // checked again every hour; resets at midnight Pacific
+  return retry ? Math.min(15 * 60_000, Math.max(5_000, Number(retry[1]) * 1000)) : 60_000;
+}
+
+/** Waits up to maxWaitMs for a free request slot of this model. False = skip it now. */
+async function takeSlot(model: string, restKey: string, maxWaitMs: number): Promise<boolean> {
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    if (geminiRestingUntil(restKey)) return false;
+    const now = Date.now();
+    const times = (recent.get(model) ?? []).filter((t) => now - t < WINDOW_MS);
+    if (times.length < RPM) {
+      times.push(now);
+      recent.set(model, times);
+      return true;
+    }
+    const wait = times[0] + WINDOW_MS - now + 50;
+    if (now + wait > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
+function is429(error: unknown): boolean {
+  return error instanceof GeminiApiError && error.status === 429;
+}
+
+export interface GeminiCall {
+  model: string;
+  system: string;
+  contents: string;
+  schema?: JsonSchema;
+  tools?: Array<Record<string, unknown>>;
+  timeoutMs: number;
+  maxOutputTokens?: number;
+}
+
+/** One Gemini request with the pacing above. Throws on failure; a 429 puts the model to rest. */
+export async function callGemini(call: GeminiCall, maxWaitMs = 8_000): Promise<GenerateContentResponse> {
+  // Google Search grounding has its own (smaller) free quota: its 429 must not stop the WhatsApp replies.
+  const restKey = geminiRestKey(call.model, Boolean(call.tools?.length));
+  if (!(await takeSlot(call.model, restKey, maxWaitMs))) {
+    throw new UnusableOutputError(geminiRestingUntil(restKey) ? 'resting after a 429 (free quota)' : 'no free request slot this minute');
+  }
+  try {
+    return await geminiClient().models.generateContent({
+      model: call.model,
+      contents: call.contents,
+      config: {
+        systemInstruction: call.system,
+        ...(call.schema ? { responseMimeType: 'application/json', responseJsonSchema: call.schema } : {}),
+        ...(call.tools ? { tools: call.tools } : {}),
+        maxOutputTokens: call.maxOutputTokens ?? MAX_TOKENS,
+        // Short marketing text: deeper thinking mostly adds waiting time. Gemini 2 has no levels.
+        ...(/^gemini-([3-9]|flash)/.test(call.model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+        abortSignal: AbortSignal.timeout(call.timeoutMs),
+      },
+    });
+  } catch (error) {
+    if (is429(error)) {
+      const rest = cooldownAfter429((error as Error).message);
+      resting.set(restKey, Date.now() + rest);
+      console.warn(`[ai] ${restKey}: free quota reached, resting ${Math.round(rest / 1000)} s`);
+    }
+    throw error;
+  }
+}
 
 async function askGemini(task: JsonTask<unknown>, model: string): Promise<{ text: string; model: string }> {
-  const response = await geminiClient().models.generateContent({
+  const response = await callGemini({
     model,
+    system: task.system,
     contents: JSON.stringify(task.input),
-    config: {
-      systemInstruction: task.system,
-      responseMimeType: 'application/json',
-      responseJsonSchema: task.schema,
-      maxOutputTokens: MAX_TOKENS,
-      // Short marketing text: deeper thinking mostly adds waiting time. Gemini 2 has no levels.
-      ...(/^gemini-[3-9]/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-      abortSignal: AbortSignal.timeout(Math.min(task.timeoutMs / 2, 30_000)),
-    },
+    schema: task.schema,
+    timeoutMs: Math.min(task.timeoutMs / 2, 30_000),
   });
   const reason = response.candidates?.[0]?.finishReason;
   if (response.promptFeedback?.blockReason) throw new UnusableOutputError('the prompt was blocked');
@@ -83,7 +170,12 @@ async function askGemini(task: JsonTask<unknown>, model: string): Promise<{ text
   return { text: response.text ?? '', model: response.modelVersion || model };
 }
 
-function parseObject(text: string): Record<string, unknown> {
+/** The Gemini models to try, main first. */
+export function geminiModels(): string[] {
+  return [...new Set([currentGeminiModel(config.geminiTextModel), currentGeminiModel(GEMINI_BACKUP_MODEL)])];
+}
+
+export function parseObject(text: string): Record<string, unknown> {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -97,15 +189,16 @@ function parseObject(text: string): Record<string, unknown> {
 }
 
 /**
- * Claude, then Gemini, then Gemini's small model. Returns undefined when no provider is enabled or none gave a usable
- * answer; the caller then uses its template.
+ * Gemini (the owner's free AI Studio key), then Gemini's lite model, then the caller's template. Claude is used
+ * first only if ANTHROPIC_API_KEY is ever set (optional; the owner runs on Gemini alone).
+ * Returns undefined when no provider is enabled or none gave a usable answer.
  */
 export async function generateJson<T>(task: JsonTask<T>): Promise<JsonResult<T> | undefined> {
   if (config.aiDemoMode) return undefined;
   const providers = [
     ...(config.anthropicApiKey ? [{ name: 'Claude', ask: askClaude }] : []),
     ...(geminiEnabled()
-      ? [...new Set([currentGeminiModel(config.geminiTextModel), GEMINI_BACKUP_MODEL])].map((model) => ({
+      ? geminiModels().map((model) => ({
           name: model,
           ask: (t: JsonTask<unknown>) => askGemini(t, model),
         }))

@@ -18,7 +18,8 @@ export interface ProjectForm {
   tiktokHandle: string;
 }
 
-export const PHONE_PATTERN = '\\+?[0-9 ]{8,17}';
+/** 01012345678, +20 10…, 0020…, with spaces or Arabic digits: the server stores it as +2010… (lib/phone.ts). */
+export const PHONE_PATTERN = '[+0-9٠-٩ \\-]{8,22}';
 
 const clamp = (v: string, min: number, max: number, fallback: number) => {
   const n = Math.round(Number(v));
@@ -54,7 +55,7 @@ export function SharedProjectFields({ form, set }: { form: ProjectForm; set: (pa
   const { tr } = useOrbit();
   const phone = (key: 'whatsappNumber' | 'dealAlertPhone' | 'escalationPhone' | 'weeklyDigestPhone', label: string, hint: string, required = false) => (
     <Field label={label} hint={hint}>
-      {(a) => <Input {...a} type="tel" dir="ltr" placeholder="+20 1XX XXX XXXX" pattern={PHONE_PATTERN} required={required} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />}
+      {(a) => <Input {...a} type="tel" dir="ltr" placeholder="01012345678" title="مثلاً 01012345678" pattern={PHONE_PATTERN} required={required} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />}
     </Field>
   );
   const number = (key: 'typingDelayMinSec' | 'typingDelayMaxSec' | 'dailyPostsTarget' | 'dailyVideosTarget', label: string, min: number, max: number) => (

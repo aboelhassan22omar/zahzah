@@ -24,7 +24,7 @@ describe('initial demo state', () => {
   it('is complete and consistent', async () => {
     const state = await repo.loadState();
     expect(state.projects.map((p) => p.slug)).toEqual(['pocket-pager', 'nile-roast']);
-    expect(state.workflows.map((w) => w.id)).toEqual(['wf-01', 'wf-02', 'wf-03', 'wf-04', 'wf-05']);
+    expect(state.workflows.map((w) => w.id)).toEqual(['wf-01', 'wf-02', 'wf-03', 'wf-04', 'wf-05', 'wf-06']);
     expect(state.competitors.length).toBeGreaterThan(0);
     expect(state.weeklyReports).toHaveLength(2);
     expect(state.weeklyReports.every((r) => new Date(`${r.weekEnd}T12:00:00Z`).getUTCDay() === 5 && r.totalLeads > 0)).toBe(true);

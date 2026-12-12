@@ -1,0 +1,637 @@
+{
+  "note": "Baked from the store repo catalog/<slug>/product.json and its generated/ studio images (the photos the live store uses). photos/ is never used: some carry other shops' watermarks. Prices in piasters.",
+  "products": [
+    {
+      "slug": "khimar-french-mudarraj",
+      "nameAr": "الخمار الفرنسي المدرج",
+      "nameEn": "French tiered khimar",
+      "category": "khimar",
+      "price": 43000,
+      "material": "شيفون خليجي أصلي",
+      "fabric": "المقاس متر ونص × متر ونص",
+      "shortDescription": "خمار مدرّج بطبقات منسدلة من الشيفون الخليجي الأصلي، متاح بالنقاب أو من غيره وبألوان كتير.",
+      "featured": true,
+      "colors": [
+        {
+          "key": "mauve",
+          "nameAr": "موف",
+          "hex": "#41295b",
+          "front": "khimar-french-mudarraj/mauve.jpg",
+          "back": "khimar-french-mudarraj/mauve-back.jpg"
+        },
+        {
+          "key": "lavender",
+          "nameAr": "لافندر",
+          "hex": "#9776a8",
+          "front": "khimar-french-mudarraj/lavender.jpg"
+        },
+        {
+          "key": "cashmere-light",
+          "nameAr": "كشمير فاتح",
+          "hex": "#bb718f",
+          "front": "khimar-french-mudarraj/cashmere-light.jpg"
+        },
+        {
+          "key": "white",
+          "nameAr": "أبيض",
+          "hex": "#f4f6f8",
+          "front": "khimar-french-mudarraj/white.jpg"
+        },
+        {
+          "key": "brown",
+          "nameAr": "بني",
+          "hex": "#4f332e",
+          "front": "khimar-french-mudarraj/brown.jpg"
+        },
+        {
+          "key": "navy",
+          "nameAr": "كحلي",
+          "hex": "#233159",
+          "front": "khimar-french-mudarraj/navy.jpg"
+        },
+        {
+          "key": "cafe",
+          "nameAr": "كافيه",
+          "hex": "#937d6f",
+          "front": "khimar-french-mudarraj/cafe.jpg"
+        },
+        {
+          "key": "petrol",
+          "nameAr": "بترولي",
+          "hex": "#337198",
+          "front": "khimar-french-mudarraj/petrol.jpg"
+        },
+        {
+          "key": "olive",
+          "nameAr": "زيتي",
+          "hex": "#4f4f32",
+          "front": "khimar-french-mudarraj/olive.jpg"
+        },
+        {
+          "key": "turquoise",
+          "nameAr": "تركواز",
+          "hex": "#226680",
+          "front": "khimar-french-mudarraj/turquoise.jpg"
+        },
+        {
+          "key": "beige",
+          "nameAr": "بيج",
+          "hex": "#e4d1c2",
+          "front": "khimar-french-mudarraj/beige.jpg"
+        },
+        {
+          "key": "wine",
+          "nameAr": "نبيتي",
+          "hex": "#961f30",
+          "front": "khimar-french-mudarraj/wine.jpg"
+        },
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#232123"
+        },
+        {
+          "key": "mint",
+          "nameAr": "منت",
+          "hex": "#94cddc"
+        },
+        {
+          "key": "lead-grey",
+          "nameAr": "رصاصي",
+          "hex": "#7685a3"
+        },
+        {
+          "key": "burgundy",
+          "nameAr": "برجندي",
+          "hex": "#531b34"
+        },
+        {
+          "key": "off-white",
+          "nameAr": "أوف وايت",
+          "hex": "#f1ede5"
+        },
+        {
+          "key": "royal-green",
+          "nameAr": "أخضر ملكي",
+          "hex": "#233f2f"
+        },
+        {
+          "key": "baby-blue",
+          "nameAr": "بيبي بلو",
+          "hex": "#b3d0f2"
+        },
+        {
+          "key": "cashmere-dark",
+          "nameAr": "كشمير غامق",
+          "hex": "#964f69"
+        }
+      ]
+    },
+    {
+      "slug": "khimar-guipure-set",
+      "nameAr": "طقم جوبير مدرج",
+      "nameEn": "Tiered guipure veil set",
+      "category": "khimar",
+      "price": 45000,
+      "material": null,
+      "fabric": "الطرحة متر × مترين",
+      "shortDescription": "طقم جوبير مدرج بطرحة متر في مترين، تقصّريها أو تطوّليها براحتك. أسود.",
+      "featured": false,
+      "colors": [
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#201e20",
+          "front": "khimar-guipure-set/black.jpg",
+          "back": "khimar-guipure-set/black-back.jpg"
+        }
+      ]
+    },
+    {
+      "slug": "khimar-malaysian-set",
+      "nameAr": "الطقم الماليزي شريطة",
+      "nameEn": "Malaysian ribbon khimar and niqab set",
+      "category": "khimar",
+      "price": 35000,
+      "material": "شيفون خليجي مستورد",
+      "fabric": "الخمار متر ونص × متر ونص",
+      "shortDescription": "طقم ماليزي شريطة: خمار ونقاب من الشيفون الخليجي المستورد، بـ29 لون.",
+      "featured": true,
+      "colors": [
+        {
+          "key": "wine",
+          "nameAr": "نبيتي",
+          "hex": "#8f1621",
+          "front": "khimar-malaysian-set/wine.jpg",
+          "back": "khimar-malaysian-set/wine-back.jpg"
+        },
+        {
+          "key": "lavender",
+          "nameAr": "لافندر",
+          "hex": "#ad7371",
+          "front": "khimar-malaysian-set/lavender.jpg"
+        },
+        {
+          "key": "mauve-light",
+          "nameAr": "موف فاتح",
+          "hex": "#a58ca2",
+          "front": "khimar-malaysian-set/mauve-light.jpg"
+        },
+        {
+          "key": "cashmere",
+          "nameAr": "كشمير",
+          "hex": "#dfa2aa",
+          "front": "khimar-malaysian-set/cashmere.jpg"
+        },
+        {
+          "key": "cashmere-dark",
+          "nameAr": "كشمير غامق",
+          "hex": "#936372",
+          "front": "khimar-malaysian-set/cashmere-dark.jpg"
+        },
+        {
+          "key": "cafe-dark",
+          "nameAr": "كافيه غامق",
+          "hex": "#876c53",
+          "front": "khimar-malaysian-set/cafe-dark.jpg"
+        },
+        {
+          "key": "cafe-light",
+          "nameAr": "كافيه فاتح",
+          "hex": "#cc9e6f",
+          "front": "khimar-malaysian-set/cafe-light.jpg"
+        },
+        {
+          "key": "havana",
+          "nameAr": "هافان",
+          "hex": "#9d4912",
+          "front": "khimar-malaysian-set/havana.jpg"
+        },
+        {
+          "key": "creamy",
+          "nameAr": "كريمي",
+          "hex": "#ccbb93",
+          "front": "khimar-malaysian-set/creamy.jpg"
+        },
+        {
+          "key": "beige-light",
+          "nameAr": "بيج فاتح",
+          "hex": "#e6d3b6",
+          "front": "khimar-malaysian-set/beige-light.jpg"
+        },
+        {
+          "key": "brown",
+          "nameAr": "بني",
+          "hex": "#3b2318",
+          "front": "khimar-malaysian-set/brown.jpg"
+        },
+        {
+          "key": "camel",
+          "nameAr": "جملي",
+          "hex": "#b77e1d",
+          "front": "khimar-malaysian-set/camel.jpg"
+        },
+        {
+          "key": "off-white",
+          "nameAr": "أوف وايت",
+          "hex": "#ece7d0"
+        },
+        {
+          "key": "white",
+          "nameAr": "أبيض",
+          "hex": "#f0f2f4"
+        },
+        {
+          "key": "cashmere-light",
+          "nameAr": "كشمير فاتح",
+          "hex": "#db8982"
+        },
+        {
+          "key": "royal-blue",
+          "nameAr": "زهري",
+          "hex": "#192978"
+        },
+        {
+          "key": "teal",
+          "nameAr": "جنزاري",
+          "hex": "#297184"
+        },
+        {
+          "key": "petrol",
+          "nameAr": "بترولي",
+          "hex": "#5e768e"
+        },
+        {
+          "key": "sky-blue",
+          "nameAr": "سماوي",
+          "hex": "#87b8d7"
+        },
+        {
+          "key": "mauve-dark",
+          "nameAr": "موف غامق",
+          "hex": "#351e2f"
+        },
+        {
+          "key": "olive-green",
+          "nameAr": "زيتوني",
+          "hex": "#676b3f"
+        },
+        {
+          "key": "grey",
+          "nameAr": "رمادي",
+          "hex": "#636368"
+        },
+        {
+          "key": "lead-grey-light",
+          "nameAr": "رصاصي فاتح",
+          "hex": "#99928e"
+        },
+        {
+          "key": "baby-blue",
+          "nameAr": "بيبي بلو",
+          "hex": "#b9cae7"
+        },
+        {
+          "key": "mint",
+          "nameAr": "منت",
+          "hex": "#a0bfa4"
+        },
+        {
+          "key": "navy",
+          "nameAr": "كحلي",
+          "hex": "#1d2542"
+        },
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#201e1f"
+        },
+        {
+          "key": "royal-green",
+          "nameAr": "أخضر ملكي",
+          "hex": "#203e32"
+        },
+        {
+          "key": "olive",
+          "nameAr": "زيتي",
+          "hex": "#3e3b1b"
+        }
+      ]
+    },
+    {
+      "slug": "khimar-triangular-set",
+      "nameAr": "الطقم المثلث",
+      "nameEn": "Triangular khimar and niqab set",
+      "category": "khimar",
+      "price": 47000,
+      "material": "كريب خليجي مستورد",
+      "fabric": "الطول 110 سم × العرض 140 سم",
+      "shortDescription": "طقم خمار ونقاب فرنسي بطبقة واحدة، من الكريب الخليجي المستورد.",
+      "featured": true,
+      "colors": [
+        {
+          "key": "cafe",
+          "nameAr": "كافيه",
+          "hex": "#ac8f89",
+          "front": "khimar-triangular-set/cafe.jpg",
+          "back": "khimar-triangular-set/cafe-back.jpg"
+        },
+        {
+          "key": "grey",
+          "nameAr": "رمادي",
+          "hex": "#6a7285",
+          "front": "khimar-triangular-set/grey.jpg"
+        },
+        {
+          "key": "navy",
+          "nameAr": "كحلي",
+          "hex": "#1c2a4e",
+          "front": "khimar-triangular-set/navy.jpg"
+        },
+        {
+          "key": "olive",
+          "nameAr": "زيتي",
+          "hex": "#60633c",
+          "front": "khimar-triangular-set/olive.jpg"
+        },
+        {
+          "key": "creamy",
+          "nameAr": "كريمي",
+          "hex": "#f1ece4",
+          "front": "khimar-triangular-set/creamy.jpg"
+        },
+        {
+          "key": "wine",
+          "nameAr": "نبيتي",
+          "hex": "#841b32",
+          "front": "khimar-triangular-set/wine.jpg"
+        },
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#222022",
+          "front": "khimar-triangular-set/black.jpg"
+        },
+        {
+          "key": "royal-green",
+          "nameAr": "أخضر ملكي",
+          "hex": "#31472d",
+          "front": "khimar-triangular-set/royal-green.jpg"
+        },
+        {
+          "key": "lavender",
+          "nameAr": "لافندر",
+          "hex": "#c29ac8",
+          "front": "khimar-triangular-set/lavender.jpg"
+        },
+        {
+          "key": "white",
+          "nameAr": "أبيض",
+          "hex": "#f4f6f7",
+          "front": "khimar-triangular-set/white.jpg"
+        },
+        {
+          "key": "brown",
+          "nameAr": "بني",
+          "hex": "#5b3b35",
+          "front": "khimar-triangular-set/brown.jpg"
+        },
+        {
+          "key": "beige",
+          "nameAr": "بيج",
+          "hex": "#dfd9cd",
+          "front": "khimar-triangular-set/beige.jpg"
+        },
+        {
+          "key": "light-cafe",
+          "nameAr": "كافيه فاتح",
+          "hex": "#b9b0a2"
+        }
+      ]
+    },
+    {
+      "slug": "ninja-pinless-set",
+      "nameAr": "طقم الطرحة بدون دبابيس (النينجا)",
+      "nameEn": "Pinless veil and niqab set (Ninja)",
+      "category": "khimar",
+      "price": 39000,
+      "material": null,
+      "fabric": "طرحة بدون دبابيس + نقاب تندا",
+      "shortDescription": "طرحة بدون دبابيس ونقاب تندا في طقم واحد: ساترة جدًا وشيك، بـ24 لون.",
+      "featured": true,
+      "colors": [
+        {
+          "key": "royal-green",
+          "nameAr": "أخضر ملكي",
+          "hex": "#115152",
+          "front": "ninja-pinless-set/royal-green.jpg",
+          "back": "ninja-pinless-set/royal-green-back.jpg"
+        },
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#242224",
+          "front": "ninja-pinless-set/black.jpg"
+        },
+        {
+          "key": "lead-grey",
+          "nameAr": "رصاصي",
+          "hex": "#657289",
+          "front": "ninja-pinless-set/lead-grey.jpg"
+        },
+        {
+          "key": "creamy",
+          "nameAr": "كريمي",
+          "hex": "#e0d0ca",
+          "front": "ninja-pinless-set/creamy.jpg"
+        },
+        {
+          "key": "navy",
+          "nameAr": "كحلي",
+          "hex": "#1e2b50",
+          "front": "ninja-pinless-set/navy.jpg"
+        },
+        {
+          "key": "baby-blue",
+          "nameAr": "بيبي بلو",
+          "hex": "#aad5f7",
+          "front": "ninja-pinless-set/baby-blue.jpg"
+        },
+        {
+          "key": "oudi",
+          "nameAr": "عودي",
+          "hex": "#aa5e50",
+          "front": "ninja-pinless-set/oudi.jpg"
+        },
+        {
+          "key": "lavender",
+          "nameAr": "لافندر",
+          "hex": "#9b7497",
+          "front": "ninja-pinless-set/lavender.jpg"
+        },
+        {
+          "key": "olive",
+          "nameAr": "زيتي",
+          "hex": "#393525",
+          "front": "ninja-pinless-set/olive.jpg"
+        },
+        {
+          "key": "cashmere",
+          "nameAr": "كشمير",
+          "hex": "#ac6474",
+          "front": "ninja-pinless-set/cashmere.jpg"
+        },
+        {
+          "key": "brown",
+          "nameAr": "بني",
+          "hex": "#5e372a",
+          "front": "ninja-pinless-set/brown.jpg"
+        },
+        {
+          "key": "petrol",
+          "nameAr": "بترولي",
+          "hex": "#5482b7",
+          "front": "ninja-pinless-set/petrol.jpg"
+        },
+        {
+          "key": "off-white",
+          "nameAr": "أوف وايت",
+          "hex": "#eef0ec"
+        },
+        {
+          "key": "cocoa",
+          "nameAr": "كاكاوي",
+          "hex": "#6f5d5a"
+        },
+        {
+          "key": "royal-blue",
+          "nameAr": "زهري",
+          "hex": "#16348e"
+        },
+        {
+          "key": "white",
+          "nameAr": "أبيض",
+          "hex": "#f6f7f9"
+        },
+        {
+          "key": "grey",
+          "nameAr": "رمادي",
+          "hex": "#5f6272"
+        },
+        {
+          "key": "camel",
+          "nameAr": "جملي",
+          "hex": "#815441"
+        },
+        {
+          "key": "dark-brown",
+          "nameAr": "بني غامق",
+          "hex": "#342220"
+        },
+        {
+          "key": "beige",
+          "nameAr": "بيج",
+          "hex": "#e9e1df"
+        },
+        {
+          "key": "cafe",
+          "nameAr": "كافيه",
+          "hex": "#826960"
+        },
+        {
+          "key": "mint",
+          "nameAr": "منت",
+          "hex": "#8abdbd"
+        },
+        {
+          "key": "mauve-dark",
+          "nameAr": "موف غامق",
+          "hex": "#351f49"
+        },
+        {
+          "key": "turquoise",
+          "nameAr": "تركواز",
+          "hex": "#114259"
+        }
+      ]
+    },
+    {
+      "slug": "niqab-saqr-satin",
+      "nameAr": "نقاب صقر بطرف ستان",
+      "nameEn": "Saqr niqab with satin edge",
+      "category": "niqab",
+      "price": 27000,
+      "material": "شيفون سعودي درجة أولى",
+      "fabric": null,
+      "shortDescription": "نقاب صقر بمروحة وطرف ستان، بأستيك من الجنبين للتحكم في فتحة العين. شيفون سعودي درجة أولى.",
+      "featured": false,
+      "colors": [
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#1e1e1d",
+          "front": "niqab-saqr-satin/black.jpg",
+          "back": "niqab-saqr-satin/black-back.jpg"
+        }
+      ]
+    },
+    {
+      "slug": "royal-giant-cape",
+      "nameAr": "الكاب الملكي العملاق",
+      "nameEn": "Royal giant cape",
+      "category": "khimar",
+      "price": 55000,
+      "material": "شيفون خليجي درجة أولى",
+      "fabric": "١٦٠ سم × ١٦٠ سم",
+      "shortDescription": "كاب ملكي عملاق ١٦٠×١٦٠ سم من الشيفون الخليجي درجة أولى: شياكة وحشمة في قطعة واحدة.",
+      "featured": true,
+      "colors": [
+        {
+          "key": "navy",
+          "nameAr": "كحلي",
+          "hex": "#1d3361",
+          "front": "royal-giant-cape/navy.jpg",
+          "back": "royal-giant-cape/navy-back.jpg"
+        },
+        {
+          "key": "lead-grey",
+          "nameAr": "رصاصي",
+          "hex": "#798faf",
+          "front": "royal-giant-cape/lead-grey.jpg"
+        },
+        {
+          "key": "brown",
+          "nameAr": "بني",
+          "hex": "#4d322d",
+          "front": "royal-giant-cape/brown.jpg"
+        },
+        {
+          "key": "cafe",
+          "nameAr": "كافيه",
+          "hex": "#938788",
+          "front": "royal-giant-cape/cafe.jpg"
+        }
+      ]
+    },
+    {
+      "slug": "scarf-satin-trim",
+      "nameAr": "طرحة سادة بطرف ستان",
+      "nameEn": "Plain veil with satin edge",
+      "category": "veil",
+      "price": 27000,
+      "material": null,
+      "fabric": null,
+      "shortDescription": "الطرحة لوحدها باللون الأسود، بطرف ستان رقيق.",
+      "featured": false,
+      "colors": [
+        {
+          "key": "black",
+          "nameAr": "أسود",
+          "hex": "#1e1e1d",
+          "front": "scarf-satin-trim/black.jpg",
+          "back": "scarf-satin-trim/black-back.jpg"
+        }
+      ]
+    }
+  ]
+}

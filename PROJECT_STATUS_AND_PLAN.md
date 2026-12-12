@@ -19,7 +19,7 @@ Every top-level folder maps **1-to-1** to its Docker container in `docker-compos
 | `/frontend` | `growth-command-frontend` | `5173` (`-> 80`) | Vite + React 19 + TypeScript + Tailwind v4 SPA served via Nginx (`nginx.conf` proxies `/api/` to `backend:4000`) |
 | `/backend` | `growth-command-backend` | `4000` | TypeScript ESM HTTP server with the Postgres API, owner login, Claude/Gemini text, Gemini images and speech, and FFmpeg posters and reels |
 | `/database` | `growth-command-database` | `5434` here (`POSTGRES_PORT`, `-> 5432`) | PostgreSQL 16 Alpine with 14 tables (`schema.sql`) and one-time demo data (`seed.sql`) (Pocket Pager + Nile Roast Egyptian data) |
-| `/workflows` | `growth-command-workflows` | `5678` | Self-hosted `n8n` with 5 workflows (`SERVICES_BASE_URL=http://backend:4000`) |
+| `/workflows` | `growth-command-workflows` | `5678` | Self-hosted `n8n` with 6 workflows (`SERVICES_BASE_URL=http://backend:4000`) |
 
 ---
 
@@ -54,7 +54,7 @@ Both **Antigravity** and **Claude Code** MUST preserve these owner-approved prod
 10. **Growth Lab Executive Toolkit:**
     - Includes **Real ROI & ROAS Calculator (EGP)** (editable `avgDealValueEgp` + close rate slider -> estimated revenue, net profit, ROAS, break-even leads), **Auto-Boost Winner Detector** (`>= 1.8x` average views with suggested EGP boost), **Evergreen Repurpose Queue**, **Brand Voice & Guardrails Editor**, and **Egypt Promo & Café Season Calendar** (auto pre-generating themed content 7 days ahead of Champions League/Al-Ahly & Zamalek match nights, Cairo weekend rushes, Ramadan, Eid, and Sahel season).
 11. **5 n8n Workflows & Backend Intelligence API Routes:**
-    - Workflows: `01-daily-content-autopost.json`, `02-social-and-ads-metrics-sync.json`, `03-whatsapp-24-7-autoresponder.json`, `04-comment-to-dm-and-weekly-digest.json` and `05-media-buyer.json`.
+    - Workflows: `01-daily-content-autopost.json`, `02-social-and-ads-metrics-sync.json`, `03-whatsapp-24-7-autoresponder.json`, `04-comment-to-dm-and-weekly-digest.json` `05-media-buyer.json` and `06-messenger-instagram-dm.json`.
     - Backend routes: `GET /health`, the dashboard API in `docs/API_CONTRACT.md`, `POST /api/copy/generate`, `POST /api/copy/regenerate`, `POST /api/whatsapp/reply`, `POST /api/media/image`, `POST /api/media/video`, `POST /api/intel/comment-reply`, `POST /api/intel/competitor-audit`, `POST /api/intel/weekly-digest`.
 
 12. **Media Buyer (owner, 2026-12-08: "بيعلوا المبيعات جدا وأنا مش بفهم فيهم"):**
@@ -74,13 +74,26 @@ Both **Antigravity** and **Claude Code** MUST preserve these owner-approved prod
   - Text: Claude, then Gemini, then Gemini's small model, then templates. Invented prices and discounts are rejected.
   - Media: real posters (PNG + JPEG) and 1080x1920 MP4 reels rendered with FFmpeg and the bundled Arabic font; voice notes through Gemini TTS. Files are served at `/media` and uploaded to S3/R2/Supabase when `S3_*` is set.
 - **Database (`/database`)** 14 tables. Schema changes apply on backend start; the demo seed runs once, only in demo mode. See `database/README.md`.
-- **n8n (`/workflows`)** 5 workflows, imported by script. See `workflows/README.md`.
+- **n8n (`/workflows`)** 6 workflows, imported by script. See `workflows/README.md`.
 - **TikTok** is connected once from the dashboard (project settings > حساب تيك توك). The backend keeps the token encrypted and renews it before it ends (TikTok tokens last 24 hours); n8n asks the backend for it each time. `TIKTOK_ACCESS_TOKEN` still works as a 24-hour fallback.
 - **WhatsApp seller (2026-12-09):** an AI salesperson, not a menu bot. Before every reply it reads the project's brain file `brain/<slug>.md` (owner-written knowledge, benefits per kind of business, objections), the "البوت يعرف إيه" facts, the public price, and the last 30 messages with that customer (`whatsapp_messages`). It tailors benefits to the customer's business and leads to the sale; without AI it falls back to `views/whatsapp/salesBot.ts`.
 - **Going live** has two commands: `npm run golive:check` lists what is missing, `npm run golive:reset -- --yes` backs up the database and deletes the demo data.
 - **Product price** has one source: `projects.public_price_summary` (dashboard > Channels and alerts). Comments, WhatsApp and posts all read it.
 
 ---
+
+### 2026-12-11: دار الأميرة sells from its store
+- `projects.store_url` (default https://al-amira.aurexis.cc for dar-al-amira). The backend reads the store's products, prices, colours, shipping and payment on start, every 30 minutes and from the settings button ("حدّث المنتجات"); the price summary is made from it when empty.
+- The WhatsApp / Messenger / Instagram seller has a retail flow for shops (feminine, one question per message, takes the order in chat, links only to the store, never promises a call) and sends the owner's real product photos ("على الطبيعة") from `backend/assets/brands/dar-al-amira/real-photos` (imported into the library on start). Pocket Pager keeps the B2B flow.
+- New store orders: `POST /api/integrations/store/orders` (`STORE_WEBHOOK_SECRET`), shown under "طلبات الموقع" on the customers screen, WhatsApp alert to the owner.
+- Phones: any Egyptian form is accepted and stored as +20…; new workflow `wf-06` (Messenger and Instagram DMs).
+- Still open: Meta app subscriptions for Page/Instagram messages, the store admin must send orders with the secret, exchange period and branch address unknown (brain/dar-al-amira.md).
+
+### 2026-12-12: free only (Gemini, free WhatsApp alerts), real photos, competitor radar
+- **AI = Gemini only**, free AI Studio key: gemini-3.8-flash, then gemini-flash-lite-latest on 429, then templates; paced per model (`GEMINI_RPM`), 429 backoff. No Claude key needed (golive no longer warns). gemini-2.5-* answer 404 for new keys.
+- **Owner alerts are free text** (`backend/src/alerts/ownerAlerts.ts`, tables `owner_alerts`, `owner_contacts`): sent while the owner's phone wrote to the bot number in 24 h, else kept and delivered with his next message; always on the dashboard. wf-03/04/06 call `POST /api/owner-alerts`. The bot answers the owner's number with his alerts or a status. **Owner: send "صباح الخير" to the bot number daily.** `WHATSAPP_ALERT_TEMPLATE` optional.
+- **Real photos for every dar-al-amira product**: added royal-giant-cape (8) and scarf-satin-trim (2) from the store's studio pictures; the library import now follows moved/removed files and never imports watermarked ones.
+- **Competitor radar** (`backend/src/intel/competitorRadar.ts`): Gemini + Google Search, Saturday 10:00 Cairo and the "دوّر دلوقتي" button; saves competitors with source links and the project's winning patterns (`getWinningPatterns`), shown on the competitors screen and in the Friday report. On 2026-12-12 Google refused search with the free key (429) on every model; it retries daily.
 
 ## 4. What Happens Next
 
@@ -95,7 +108,7 @@ Both **Antigravity** and **Claude Code** MUST preserve these owner-approved prod
 ### Owner, before going live
 1. Confirm the real Pocket Pager price. It is set to 1,200 EGP/month; older files said 499.
 2. Enter real page IDs and the deal, escalation and weekly report phone numbers in **Channels and alerts**. The current ones are samples.
-3. Put in `.env`: `ANTHROPIC_API_KEY`, the Meta and WhatsApp values, `TIKTOK_CLIENT_KEY`/`SECRET`/`REDIRECT_URI`, the `S3_*` values (Instagram and TikTok need public HTTPS media), a 12+ character `OWNER_PASSWORD` and a real `N8N_BASIC_AUTH_PASSWORD`. Then connect TikTok from the dashboard.
+3. Put in `.env`: `GEMINI_API_KEY` (free, https://aistudio.google.com/apikey), the Meta and WhatsApp values, `TIKTOK_CLIENT_KEY`/`SECRET`/`REDIRECT_URI`, the `S3_*` values (Instagram and TikTok need public HTTPS media), a 12+ character `OWNER_PASSWORD` and a real `N8N_BASIC_AUTH_PASSWORD`. Then connect TikTok from the dashboard.
 4. Enable image billing on the Gemini key. Image calls returned 429 on 2026-12-04, so posters are drawn by the backend instead.
 5. Create the n8n owner account at http://localhost:5678 and expose the WhatsApp and comment webhooks over HTTPS (Cloudflare Tunnel).
 

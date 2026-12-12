@@ -8,7 +8,7 @@ import { Figure, FoldRow, More } from './growth/shared';
 
 const EDITOR_URL = 'http://localhost:5678';
 /** Runs on incoming messages only, so a manual run just checks the Meta connection. */
-const CONNECTION_CHECK = 'wf-03';
+const CONNECTION_CHECKS = ['wf-03', 'wf-06'];
 const PAGE = 5;
 
 type Pair = [en: string, ar: string];
@@ -42,6 +42,12 @@ const COPY: Record<string, { name: Pair; does: Pair; when: Pair; off: Pair }> = 
     does: ['Puts more money on the ads that bring cheap customers and stops the ones that waste it, inside your monthly budget.', 'بيزود الفلوس على الإعلان اللي بيجيب عملاء رخاص، ويوقف اللي بيضيع فلوس، من غير ما يعدي ميزانية الشهر.'],
     when: ['Every day at 9 am and 6 pm', 'كل يوم 9 الصبح و6 بالليل'],
     off: ['Stopped. Your ads keep running as they are, nobody watches their cost.', 'وقف. الإعلانات هتفضل شغالة زي ما هي من غير ما حد يراقب تكلفتها.'],
+  },
+  'wf-06': {
+    name: ['Answers on Messenger and Instagram', 'بيرد على ماسنجر وإنستجرام'],
+    does: ['Same seller as WhatsApp, in your page and Instagram messages.', 'نفس البياع بتاع واتساب، في رسايل الصفحة وإنستجرام.'],
+    when: ['As soon as a message comes', 'أول ما توصل رسالة'],
+    off: ['Stopped. Page and Instagram messages get no reply until you turn it on.', 'وقف. رسايل الصفحة وإنستجرام مش هيترد عليها لحد ما تشغّله.'],
   },
 };
 
@@ -105,7 +111,7 @@ function Row({ w, runs, open, onToggle }: { w: AutomationWorkflow; runs: Workflo
 function Details({ w, runs, health }: { w: AutomationWorkflow; runs: WorkflowRun[]; health: Health }) {
   const { tr, locale, run, isPending, mode } = useOrbit();
   const text = useText()(w);
-  const isCheck = w.id === CONNECTION_CHECK;
+  const isCheck = CONNECTION_CHECKS.includes(w.id);
   const ranAt = Date.parse(w.lastRunAt) > 0 ? w.lastRunAt : runs[0]?.startedAt;
   const ago = ranAt ? minutesSince(ranAt) : 0;
   const took = (ms: number) => {

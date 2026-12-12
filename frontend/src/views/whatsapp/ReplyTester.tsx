@@ -7,6 +7,7 @@ import { Button, Field, Input, Modal, Select, TypingDots } from '../../ui';
 import { countAr } from '../../lib/format';
 import { Bubble } from './Bubble';
 import { HANDLED_BY, MENU_CHOICE } from './leadLabels';
+import { PHONE_PATTERN } from '../projectFields';
 
 const PHRASES = ['أهلا', 'عندي كافيه بفرع واحد، ينفع معايا؟', 'هو العميل محتاج تطبيق؟', '1', 'ايوه يلا', 'عايز أتكلم مع المدير'];
 
@@ -226,7 +227,7 @@ export function ReplyTester({ onClose }: { onClose: () => void }) {
                 </Field>
                 <Field label={tr('WhatsApp number', 'رقم واتساب')}>
                   {(a11y) => (
-                    <Input {...a11y} required type="tel" dir="ltr" pattern="\+?[0-9 ]{8,20}" title="+201012345678" placeholder="+201012345678" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                    <Input {...a11y} required type="tel" dir="ltr" pattern={PHONE_PATTERN} title="مثلاً 01012345678" placeholder="01012345678" value={phone} onChange={(e) => setPhone(e.target.value)} />
                   )}
                 </Field>
               </div>

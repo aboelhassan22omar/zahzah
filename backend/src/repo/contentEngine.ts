@@ -6,7 +6,9 @@ import { normalizeHashtags } from '../routes/validate.js';
 import type { CopyGenerationResponse, UpcomingSeason, VideoScriptScene } from '../types/index.js';
 import { countReadyDays, mapProject } from './bootstrap.js';
 import type { Platform, Project } from './domain.js';
-import { queueRender } from './media.js';
+import { queueRender, type CopyWithProduct } from './media.js';
+import { brandKitFor, isFashionKit } from '../media/brandKit.js';
+import { copyFacts, findProductIn, productCatalog, type ProductCopyFacts, type ProductFacts } from '../media/productSource.js';
 import { findProject, insertNotification } from './mutations.js';
 import { daysBetween, upcomingSeasons } from './seasons.js';
 import { countAr } from './arabic.js';
@@ -49,6 +51,28 @@ const ANGLES = [
   'A practical tip the audience can use immediately',
   'What it costs and what is included, using the public price text only',
 ];
+
+/** Angles for modest-fashion projects: one real piece per post, a different reason to want it each time. */
+const FASHION_ANGLES = [
+  'Hook with a question she recognises (looking for a calm, modest and elegant look), then reveal the piece',
+  'Pattern interrupt ("wait, look at this first"), then the piece and its calm colours',
+  'The daily dilemma of what to wear that is modest and chic, solved by this piece',
+  'Who it is for (work, university, outings, the niqab wearer), shown on the real piece',
+  'Its calm colours: help her pick the one that suits her outfit',
+  'A close look at the real fabric and finish, then the real price',
+  'Short list: three things that matter in a khimar or niqab (cover, fabric, colour), answered by this piece',
+];
+
+/**
+ * A fashion project's real pieces, for the content plan to rotate through (store first, then the
+ * baked catalogue). Empty for other businesses, or when nothing answers.
+ */
+async function projectProducts(project: Project): Promise<ProductFacts[]> {
+  const kit = brandKitFor({ slug: project.slug, name: project.nameAr || project.name, industry: project.industry });
+  if (!isFashionKit(kit)) return [];
+  const storeUrl = (project as Project & { storeUrl?: string | null }).storeUrl ?? undefined;
+  return productCatalog(kit, storeUrl).catch(() => []);
+}
 
 function projectContext(project: Project) {
   return {
@@ -118,10 +142,12 @@ async function writeFreshCopy(
   slot: Slot,
   used: string[],
   angle: string,
-  upcomingSeason: UpcomingSeason | undefined
-): Promise<CopyGenerationResponse> {
+  upcomingSeason: UpcomingSeason | undefined,
+  product?: ProductCopyFacts
+): Promise<CopyWithProduct> {
   const request = {
     ...projectContext(project),
+    ...(product ? { product } : {}),
     styleReferences: await styleNotesFor(project.id),
     platform: slot.platform,
     mediaType: slot.mediaType,
@@ -135,7 +161,8 @@ async function writeFreshCopy(
   for (let attempt = 0; attempt < MAX_VARIANT_ATTEMPTS && used.includes(copy.title); attempt += 1) {
     copy = await regenerateSocialPostCopy({ ...request, originalTitle: copy.title, originalCaption: copy.captionAr });
   }
-  return copy;
+  // The render shows the same piece the text talks about.
+  return product ? { ...copy, product } : copy;
 }
 
 /** First Cairo day, from today on, that has no posts yet. */
@@ -197,10 +224,14 @@ async function fillDay(project: Project, day: string): Promise<string[]> {
   ];
   const used = await recentTitles(project.id);
   const dayNumber = Math.floor(Date.parse(day) / 86_400_000);
-  const copies: CopyGenerationResponse[] = [];
+  const copies: CopyWithProduct[] = [];
+  // Fashion projects: every post is about one real piece, and the plan walks through all of them.
+  const products = await projectProducts(project);
   for (const [i, slot] of slots.entries()) {
-    const angle = ANGLES[(dayNumber * slots.length + i) % ANGLES.length];
-    const copy = await writeFreshCopy(project, slot, used, angle, seasonFor(day, i === slots.length - 1));
+    const angles = products.length ? FASHION_ANGLES : ANGLES;
+    const angle = angles[(dayNumber * slots.length + i) % angles.length];
+    const piece = products.length ? products[(dayNumber * slots.length + i) % products.length] : undefined;
+    const copy = await writeFreshCopy(project, slot, used, angle, seasonFor(day, i === slots.length - 1), piece && copyFacts(piece));
     used.unshift(copy.title);
     copies.push(copy);
   }
@@ -255,8 +286,11 @@ export async function regeneratePost(postId: string, feedback: string | undefine
   try {
     const project = await findProject(post.project_id);
     const isVideo = post.media_type === 'short_video';
+    const products = await projectProducts(project);
+    const piece = products.length ? findProductIn(`${post.title}\n${post.caption}`, products) : undefined;
     const request = {
       ...projectContext(project),
+      ...(piece ? { product: copyFacts(piece) } : {}),
       styleReferences: await styleNotesFor(project.id),
       platform: post.platform as Platform,
       mediaType: isVideo ? ('short_video' as const) : ('image' as const),
@@ -299,7 +333,8 @@ export async function regeneratePost(postId: string, feedback: string | undefine
         targetTab: 'content-monitor',
       });
     });
-    queueRender(postId, copy);
+    const withProduct: CopyWithProduct = piece ? { ...copy, product: copyFacts(piece) } : copy;
+    queueRender(postId, withProduct);
   } catch (err) {
     // The old copy is untouched, but the owner asked for a change: it needs a new look before publishing.
     await query(

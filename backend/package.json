@@ -14,7 +14,7 @@
     "build": "tsc",
     "pretypecheck": "npm run sync",
     "typecheck": "tsc --noEmit",
-    "smoke-test": "tsx src/smokeTest.ts",
+    "smoke-test": "tsx src/smokeTest.ts && tsx --test src/media/media.test.ts",
     "pretest:api": "npm run sync",
     "test:api": "tsx --test src/apiTest.ts",
     "pregolive": "npm run sync",

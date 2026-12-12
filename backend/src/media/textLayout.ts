@@ -1,4 +1,4 @@
-import { fontMetrics, type FontWeight } from './fonts.js';
+import { faceStyle, fontMetrics, resolveFace, type FontWeight } from './fonts.js';
 
 export function isRtl(text: string): boolean {
   const arabic = (text.match(/\p{Script=Arabic}/gu) ?? []).length;
@@ -31,18 +31,17 @@ export function buttonText(value: string | undefined, maxLength: number): string
   return cleanDisplayText(value?.split(/[•|]/).find((part) => part.trim()), maxLength);
 }
 
-// Joined Arabic letters are narrower than the isolated forms the cmap points at.
-const ARABIC_JOINING_FACTOR = 0.86;
-
 /** Approximate width in pixels at the given em size. */
-export function measureText(text: string, emPx: number, weight: FontWeight): number {
+export function measureText(text: string, emPx: number, requested: FontWeight): number {
+  const weight = resolveFace(requested, text);
   const metrics = fontMetrics(weight);
+  const joining = faceStyle(weight).joining;
   let units = 0;
   for (const char of text) {
     const code = char.codePointAt(0) ?? 0;
     if (/\p{M}/u.test(char)) continue;
     const advance = metrics.advance(code) ?? metrics.unitsPerEm * 0.6;
-    units += /\p{Script=Arabic}/u.test(char) ? advance * ARABIC_JOINING_FACTOR : advance;
+    units += /\p{Script=Arabic}/u.test(char) ? advance * joining : advance;
   }
   return (units * emPx) / metrics.unitsPerEm;
 }
@@ -85,7 +84,9 @@ export interface FitOptions {
 
 /** Largest size that fits the box, then line breaks evened out so no word is left alone. */
 export function fitText(text: string, options: FitOptions): FittedText {
-  const { maxWidth, maxHeight, maxLines, weight } = options;
+  const { maxWidth, maxHeight, maxLines } = options;
+  // A brand face that cannot draw the whole text is replaced by Plex.
+  const weight = resolveFace(options.weight, text);
   const rtl = isRtl(text);
   const leading = options.leading ?? (rtl ? 1.32 : 1.12);
   const words = text.split(' ').filter(Boolean);
@@ -104,7 +105,9 @@ export function fitText(text: string, options: FitOptions): FittedText {
   const allowed = Math.max(1, Math.min(maxLines, Math.floor(maxHeight / (em * leading))));
   if (lines.length > allowed) {
     lines = lines.slice(0, allowed);
-    lines[allowed - 1] = `${lines[allowed - 1].replace(/\s*\S+$/u, '')}…`;
+    // The Arabic subsets of the brand faces have no ellipsis glyph.
+    const ellipsis = resolveFace(weight, '…') === weight ? '…' : '';
+    lines[allowed - 1] = `${lines[allowed - 1].replace(/\s*\S+$/u, '')}${ellipsis}`;
   } else if (lines.length > 1) {
     let low = maxWidth * 0.4;
     let high = maxWidth;

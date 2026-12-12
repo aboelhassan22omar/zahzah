@@ -5,7 +5,7 @@ import { useOrbit } from '../../app/OrbitContext';
 import { Button, EmptyState, Field, Modal, Panel, Select } from '../../ui';
 import { PLATFORM_NAME } from '../../ui/PlatformMark';
 import { cairoDay, cx, fmtNumber } from '../../lib/format';
-import { PostVisual } from './PostVisual';
+import { DownloadMedia, PostVisual } from './PostVisual';
 import { PostCopy, PostWhere } from './PostReview';
 import { engagementRate, isQueued, publishedOn, sayDay, seenBy } from './posts';
 
@@ -211,6 +211,7 @@ function Results({ post, onClose }: { post: ContentPost; onClose: () => void }) 
           <p className="text-base"><Verdict post={post} /></p>
           <p className="text-ink-2"><PostWhere post={post} /></p>
           {post.isBoosted && <p className="text-ink-2">{tr('It has a paid ad', 'عليه إعلان')}</p>}
+          <DownloadMedia post={post} className="mt-1 h-10! px-4!" />
         </div>
       </div>
 

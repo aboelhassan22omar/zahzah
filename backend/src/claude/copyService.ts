@@ -8,8 +8,20 @@ import type {
   Platform,
   VideoScriptScene,
 } from '../types/index.js';
-import { draftFromTemplate, type CopyDraft } from './copyTemplates.js';
+import { draftFromTemplate, HOOK_FORMULAS, type CopyDraft } from './copyTemplates.js';
 import { inventsPrice, priceAmounts, statesPrice, usablePriceSummary } from './pricing.js';
+import { isModestFashion } from '../media/brandKit.js';
+import type { ProductCopyFacts } from '../media/productSource.js';
+
+/** The real piece a post is about (media/productSource.ts), from the store or the catalogue. */
+export interface ProductExtras {
+  product?: ProductCopyFacts;
+}
+
+/** Call words: WhatsApp is the only way to order for the fashion projects. */
+const CALL_WORDS = /(?:^|[\s،.!؟])(?:كلمنا|كلمينا|كلمونا|كلّمنا|اتصل|اتصلي|اتصلوا)(?=$|[\s،.!؟])/u;
+import { query } from '../db/pool.js';
+import { catalogAmounts, catalogFor, derivePriceSummary, foreignLinks, money, storeOrigin, type StoreCatalog } from '../store/storeCatalog.js';
 
 /** Reported as `model` when a template was used instead of an AI provider. */
 export const TEMPLATE_MODEL = 'orbit-template';
@@ -47,8 +59,45 @@ const COPY_RULES = [
   'winningHookFromPastPosts, when present, describes the opening that performed best so far: build the first line and the first video scene on that pattern, in fresh words. It is an internal note, so never copy it or its figures into the post.',
   'upcomingSeason, when present, is days away: tie the situation in the post to it naturally. Do not invent a seasonal offer.',
   'brandVoiceRules come from the business owner; follow them unless they conflict with the price and fact rules.',
+  'product, when present, is the real piece this post is about: name it with its exact nameAr and describe only its real colours, material and fabric. Never invent sizes, fabrics, colours or offers. Its priceEgp is a real catalogue price and may be quoted exactly as "<number> جنيه".',
+  'audience "women": the customers are women. Address them in the feminine Egyptian form (اطلبي، ابعتيلنا، اختاري، ليكي), respectfully and modestly, with no comments on looks or the body. The call to action is "اطلبي على واتساب"; never write call words such as كلمنا or اتصل.',
   'styleReferences, when present, are notes the owner wrote about posts and videos whose look they like: follow that mood, colours, framing and pace in the image prompt and the video scenes. They describe a look, not facts: never copy claims from them into the post.',
 ].join('\n');
+
+const REEL_RULES = [
+  'mediaType "short_video": the reel is a story of 15 to 30 seconds. videoScriptScenes[0].overlayTextAr is the hook, on screen in the first 2 seconds: at most 7 words, a question she recognises, a "wait, look", a daily dilemma or a short list, never the product name alone. videoScriptScenes[1].overlayTextAr names her desire or problem in at most 8 words. The later scenes show the piece, its colours, the fabric, the real price and the WhatsApp call to action. Every voiceoverAr is one short spoken sentence of at most 10 words.',
+  'headlineAr is printed big on the post picture with one word in gold: 3 to 6 strong words that stop the scroll (a desire, a question or a bold look promise), not a plain product label.',
+  'hookFormulas, when present, are proven opening shapes for this audience: use one of them as the shape of the first line, in fresh words.',
+  'competitorWinningPatterns, when present, are what went viral for competitors (openings, formats, angles, what the comments ask). Reuse the patterns, never their words, names, links, prices or offers, and skip anything listed under avoid.',
+].join('\n');
+
+/**
+ * What went viral for the project's competitors (intel/competitorRadar.ts, built by the radar job).
+ * Optional: imported by name at run time, so copy still works without the radar or before it ran.
+ */
+async function competitorPatterns(projectId: string | undefined, projectSlug: string | undefined): Promise<Record<string, unknown> | undefined> {
+  const id = projectId || projectSlug;
+  if (!id) return undefined;
+  try {
+    const modulePath = '../intel/competitorRadar.js';
+    const radar = (await import(modulePath)) as { getWinningPatterns?: (id: string) => Promise<unknown> };
+    const patterns = (await radar.getWinningPatterns?.(id)) as Record<string, unknown> | null | undefined;
+    if (!patterns || typeof patterns !== 'object') return undefined;
+    const list = (key: string, max: number) => (Array.isArray(patterns[key]) ? (patterns[key] as unknown[]).slice(0, max) : undefined);
+    const hooks = list('hooks', 5)?.map((h) => (h && typeof h === 'object' ? { text: String((h as Record<string, unknown>).text ?? ''), why: String((h as Record<string, unknown>).why ?? '') } : { text: String(h), why: '' }));
+    const picked = {
+      hooks: hooks?.filter((h) => h.text),
+      formats: list('formats', 4),
+      angles: list('angles', 5),
+      commentThemes: list('commentThemes', 5),
+      ideas: list('ideas', 5),
+      avoid: list('avoid', 5),
+    };
+    return Object.values(picked).some((v) => v && v.length) ? picked : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Published hashtags are Arabic only: Latin ones are dropped, and too few left makes the copy unusable. */
 function arabicHashtags(tags: string[]): string[] {
@@ -76,7 +125,18 @@ function readScenes(value: unknown): VideoScriptScene[] {
   return scenes;
 }
 
-function validateCopy(value: Record<string, unknown>, price: string | undefined): CopyDraft {
+/** The project's online store (projects.store_url): captions may link to it and quote its prices, nothing else. */
+async function projectStore(req: { projectId?: string; projectSlug?: string }): Promise<{ storeUrl?: string; catalog: StoreCatalog | null }> {
+  if (!req.projectId && !req.projectSlug) return { catalog: null };
+  const [row] = await query(
+    `SELECT id, store_url FROM projects WHERE ${req.projectId ? 'id::text = $1' : 'slug = $1'}`,
+    [req.projectId ?? req.projectSlug]
+  ).catch(() => []);
+  const storeUrl = storeOrigin(row?.store_url) ?? undefined;
+  return { storeUrl, catalog: storeUrl ? await catalogFor(storeUrl, row?.id) : null };
+}
+
+function validateCopy(value: Record<string, unknown>, price: string | undefined, storeUrl?: string): CopyDraft {
   const draft: CopyDraft = {
     title: requireText(value, 'title', 140),
     headlineAr: requireText(value, 'headlineAr', 90),
@@ -98,11 +158,14 @@ function validateCopy(value: Record<string, unknown>, price: string | undefined)
   if (inventsPrice(published, price)) {
     throw new UnusableOutputError('the copy quoted a price or discount that is not in publicPriceSummary');
   }
+  // Links: only the project's own store (and none at all without one).
+  const links = foreignLinks(published, storeUrl ?? null);
+  if (links.length) throw new UnusableOutputError(`the copy contained a link outside the store: ${links[0]}`);
   return draft;
 }
 
 interface CopyJob {
-  req: CopyGenerationRequest | CopyRegenerationRequest;
+  req: (CopyGenerationRequest | CopyRegenerationRequest) & ProductExtras;
   name: string;
   task: string;
   extra: Record<string, unknown>;
@@ -112,12 +175,22 @@ interface CopyJob {
 async function writeCopy({ req, name, task, extra, replacedTitle }: CopyJob): Promise<CopyGenerationResponse> {
   const platform: Platform = req.platform ?? 'instagram';
   const mediaType: MediaType = req.mediaType ?? 'image';
-  const price = usablePriceSummary(req.publicPriceSummary);
+  const { storeUrl, catalog } = await projectStore(req);
+  const price = usablePriceSummary(req.publicPriceSummary) ?? usablePriceSummary(derivePriceSummary(catalog));
+  const product = req.product;
+  const women = isModestFashion(`${req.projectSlug ?? ''} ${req.projectName ?? ''} ${req.projectNameAr ?? ''} ${req.industry ?? ''}`);
+  // The piece's own catalogue price may be quoted too.
+  const productPrice = product?.priceEgp ? `${Math.round(product.priceEgp)} جنيه` : '';
+  const allowedAmounts = [price ?? '', catalogAmounts(catalog), productPrice].join('\n');
   const base = { projectSlug: req.projectSlug || 'pocket-pager', platform, mediaType };
+  const storeRule = storeUrl
+    ? `\nThe project sells on its online store (storeUrl). A caption may end with the store link or the exact url of the product it shows (storeProducts), and may quote that product's price from storeProducts. No other links.`
+    : '';
 
+  const patterns = await competitorPatterns(req.projectId, req.projectSlug);
   const live = await generateJson({
     name,
-    system: `${COPY_RULES}\n\n${task}`,
+    system: `${COPY_RULES}\n${REEL_RULES}\n\n${task}${storeRule}`,
     input: {
       projectName: req.projectName || 'Pocket Pager',
       projectNameAr: req.projectNameAr,
@@ -130,18 +203,38 @@ async function writeCopy({ req, name, task, extra, replacedTitle }: CopyJob): Pr
       styleReferences: req.styleReferences?.length ? req.styleReferences : undefined,
       winningHookFromPastPosts: req.autoLearnedBestHook,
       upcomingSeason: req.upcomingSeason,
+      ...(storeUrl
+        ? {
+            storeUrl,
+            storeProducts: catalog?.products.filter((p) => p.available).slice(0, 12).map((p) => ({
+              name: p.name,
+              price: p.priceEgp === p.maxPriceEgp ? `${money(p.priceEgp)} جنيه` : `من ${money(p.priceEgp)} لـ${money(p.maxPriceEgp)} جنيه`,
+              url: p.url,
+            })),
+          }
+        : {}),
+      ...(product ? { product } : {}),
+      ...(women ? { audience: 'women', hookFormulas: HOOK_FORMULAS } : {}),
+      ...(patterns ? { competitorWinningPatterns: patterns } : {}),
       ...extra,
     },
     schema: COPY_SCHEMA,
     effort: 'medium',
     timeoutMs: 120_000,
-    validate: (value) => validateCopy(value, price),
+    validate: (value) => {
+      const draft = validateCopy(value, allowedAmounts, storeUrl);
+      if (women && CALL_WORDS.test(`${draft.captionAr}\n${draft.ctaText}`)) {
+        throw new UnusableOutputError('the copy asked for a call; WhatsApp is the only way to order');
+      }
+      return draft;
+    },
   });
 
   if (live) {
     const { captionAr } = live.data;
     // A caption quoting one package only would hide the others, so the full summary follows.
-    const incomplete = price && priceAmounts(captionAr).length > 0 && !statesPrice(captionAr, price);
+    const onlyThePiece = Boolean(productPrice) && priceAmounts(captionAr).every((amount) => productPrice.startsWith(`${amount} `));
+    const incomplete = price && !onlyThePiece && priceAmounts(captionAr).length > 0 && !statesPrice(captionAr, price);
     return {
       ...base,
       ...live.data,
@@ -160,7 +253,7 @@ async function writeCopy({ req, name, task, extra, replacedTitle }: CopyJob): Pr
   };
 }
 
-export function generateSocialPostCopy(req: CopyGenerationRequest): Promise<CopyGenerationResponse> {
+export function generateSocialPostCopy(req: CopyGenerationRequest & ProductExtras): Promise<CopyGenerationResponse> {
   return writeCopy({
     req,
     name: 'social copy',
@@ -172,7 +265,7 @@ export function generateSocialPostCopy(req: CopyGenerationRequest): Promise<Copy
   });
 }
 
-export async function regenerateSocialPostCopy(req: CopyRegenerationRequest): Promise<CopyGenerationResponse> {
+export async function regenerateSocialPostCopy(req: CopyRegenerationRequest & ProductExtras): Promise<CopyGenerationResponse> {
   const feedback = req.feedback?.trim();
   const result = await writeCopy({
     req,

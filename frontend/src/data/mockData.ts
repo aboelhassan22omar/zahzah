@@ -1589,6 +1589,21 @@ export function createInitialDemoState(): DemoStoreState {
       successRate: 100,
       avgDurationMs: 2300,
     },
+    {
+      id: 'wf-06',
+      filename: '06-messenger-instagram-dm.json',
+      name: 'Messenger & Instagram Seller',
+      nameAr: 'الرد على رسايل ماسنجر وإنستجرام',
+      description: 'Answers Facebook Page and Instagram direct messages with the same AI seller as WhatsApp.',
+      descriptionAr: 'بيرد على رسايل الصفحة وإنستجرام بنفس البياع بتاع واتساب.',
+      triggerType: 'webhook',
+      scheduleLabel: 'On every Messenger or Instagram message',
+      scheduleLabelAr: 'مع كل رسالة على ماسنجر أو إنستجرام',
+      status: 'active',
+      lastRunAt: '',
+      successRate: 0,
+      avgDurationMs: 0,
+    },
   ];
 
   const workflowRuns: WorkflowRun[] = [

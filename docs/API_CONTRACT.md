@@ -82,6 +82,7 @@ Media responses additionally carry `publicUrl` (absolute when `PUBLIC_MEDIA_BASE
 | `wf-03` | `03-whatsapp-24-7-autoresponder.json` | none: backend runs the Meta verify handshake `GET /webhook/whatsapp?...` as a health check |
 | `wf-04` | `04-comment-to-dm-and-weekly-digest.json` | `/webhook/orbit-run-digest` |
 | `wf-05` | `05-media-buyer.json` | `/webhook/orbit-run-buyer` |
+| `wf-06` | `06-messenger-instagram-dm.json` | none: same health check as wf-03, on `GET /webhook/messenger?...` |
 
 - Table `workflow_settings(id TEXT PK, filename, is_active BOOLEAN, updated_at)` stores the pause switch.
   Each workflow reads its own row first and stops when paused, so the dashboard toggle works without an n8n API key.
@@ -94,3 +95,30 @@ Media responses additionally carry `publicUrl` (absolute when `PUBLIC_MEDIA_BASE
 4. Only `approval_status='approved'` posts are published.
 5. Slugs: `pocket-pager`, `nile-roast` (the frontend mock's `nile-roast-coffee` is wrong).
 6. Times are Africa/Cairo for the owner. DB stores TIMESTAMPTZ.
+
+## Online store (2026-12-11)
+
+| Route | Auth | What |
+| --- | --- | --- |
+| POST `/api/integrations/store/orders` | `Authorization: Bearer ${STORE_WEBHOOK_SECRET}` (no login) | New order from the project's store. Body: `{"event":"order.created","project":"<slug>","orderNumber","createdAt","customer":{"name","phone","governorate","city","address"},"items":[{"name","slug","color","size","quantity","unitPriceEgp","lineTotalEgp"}],"subtotalEgp","shippingEgp","discountEgp","totalEgp","paymentMethod","notes","adminUrl"}`. 401 wrong secret, 400 bad body, 404 unknown project. Saved once per order number (a repeat answers `{ok:true,duplicate:true}`), notification on the customers screen, WhatsApp alert to the project's deal alert phone (else `OWNER_PHONE`). |
+| POST `/api/projects/:id/store/sync` | owner | Reads the store again (products, prices, colours, shipping, payment). Also done on start, every 30 minutes and when `storeUrl` changes. |
+| PATCH `/api/projects/:id/channels` | owner | Accepts `storeUrl` (https origin). |
+
+Bootstrap adds `projects[].storeUrl`, `projects[].storeSync {syncedAt, productCount, error?}` and `storeOrders[]`. `/api/whatsapp/reply` accepts `industry`, `storeUrl` and `channel` (`whatsapp` | `messenger` | `instagram`); `/api/intel/comment-reply` accepts `projectId`, `storeUrl`, `industry`.
+
+## AI, owner alerts and competitor radar (2026-12-12)
+
+AI is Google Gemini only (free AI Studio key): `GEMINI_TEXT_MODEL` (default `gemini-3.8-flash`), then `GEMINI_BACKUP_MODEL` (default `gemini-flash-lite-latest`) on 429/errors, then templates. Calls are paced under `GEMINI_RPM` (default 8) per model; a 429 rests that model for its `retryDelay` (an hour when the daily quota is gone). Search (Google Search grounding) is rested separately from plain replies. `ANTHROPIC_API_KEY` is optional and unused unless set.
+
+| Route | Auth | What |
+| --- | --- | --- |
+| POST `/api/owner-alerts` | owner or service token | `{kind: store_order\|needs_human\|deal_ready\|weekly_digest\|other, text, projectId?, phone?, short?, refId?}`. Free WhatsApp text when that phone wrote to the bot number in the last 24 h (else the optional template), otherwise kept until his next message. Returns `{id, phone, sent, pending, windowOpen, via?, reason?}`. `weekly_digest` with `refId` sets `weekly_reports.sent_at` when delivered. |
+| GET `/api/owner-alerts/status` | owner | Per owner phone: `{phone, lastInboundAt, windowOpen, pending}`. |
+| POST `/api/projects/:id/competitor-radar/run` | owner (6 h throttle, 429) or service token | Gemini + Google Search: Egyptian competitors, their best posts with links, why they worked; saves them in `competitors` (`source='radar'`, `source_urls`) and the project's winning patterns. 409 when already running or no Gemini key. Returns bootstrap plus `radar`. Automatic every Saturday from 10:00 Cairo. |
+| GET `/api/projects/:id/winning-patterns` | owner or service token | `{projectId, patterns: WinningPatterns \| null}`. |
+
+`/api/whatsapp/reply` with `channel: 'whatsapp'` from an owner phone (any active project's deal, escalation or Friday report phone, or `OWNER_PHONE`) answers with his waiting alerts or a short status: `isOwner: true`, `ownerAlertsDelivered`, no lead, no escalation. The dashboard tester sends no channel and always gets the seller.
+
+Inside the backend: `import { getWinningPatterns } from '../intel/competitorRadar.js'`; `await getWinningPatterns(projectIdOrSlug)` gives `WinningPatterns | null` = `{summaryAr, hooks[{text, why, exampleUrl?}], formats[{format, length, why}], angles[], offers[], closingLines[], commentThemes[], ideas[], avoid[], sources[{url, title}], updatedAt}`. Numbers (views, likes) are kept only when a found page stated them (`viewsKnown`); links only from hosts Google Search returned. The Friday report puts `winningPatternsDigest(projectId)` in its competitor line.
+
+Bootstrap adds `competitorRadar[] {projectId, status: never|running|done|partial|failed, searchedAt, lastAttemptAt, error (Arabic), searchesUsed, patterns}` and `competitors[].source`, `sourceUrls`, `radarPosts`, `topViralVideo.url`, `topViralVideo.viewsKnown`.

@@ -47,15 +47,16 @@ async function checkWhatsAppWebhook(workflow: WorkflowDefinition): Promise<void>
     'hub.verify_token': config.whatsappVerifyToken,
     'hub.challenge': challenge,
   });
-  const { status, text } = await callN8n(`/webhook/whatsapp?${params}`, {}, CHECK_TIMEOUT_MS);
+  const hook = workflow.id === 'wf-06' ? 'messenger' : 'whatsapp';
+  const { status, text } = await callN8n(`/webhook/${hook}?${params}`, {}, CHECK_TIMEOUT_MS);
   if (status === 404) throw new HttpError(502, 'The WhatsApp workflow is not imported or not active in n8n.', { ar: 'رد واتساب التلقائي مش متركب أو مش شغال.' });
   if (status !== 200 || !text.includes(challenge)) {
     throw new HttpError(502, 'The WhatsApp webhook answered, but not with the expected verification code.', { ar: 'واتساب رد بس مش بالكود الصح. راجع الإعدادات.' });
   }
   await query(
     `INSERT INTO automation_runs (workflow_name, trigger_type, status, items_processed, summary, started_at, finished_at)
-     VALUES ($1, 'manual_check', 'success', 0, 'Manual check: the WhatsApp webhook is online and verified.', $2, $3)`,
-    [workflow.filename, startedAt, new Date()]
+     VALUES ($1, 'manual_check', 'success', 0, $4, $2, $3)`,
+    [workflow.filename, startedAt, new Date(), `Manual check: the ${hook === 'messenger' ? 'Messenger and Instagram' : 'WhatsApp'} webhook is online and verified.`]
   );
 }
 

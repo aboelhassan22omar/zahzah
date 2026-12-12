@@ -108,6 +108,11 @@ export interface WhatsAppReplyRequest {
   /** The only allowed source of price text (projects.public_price_summary). */
   publicPriceSummary?: string;
   brandVoiceRules?: string;
+  /** Used when the project is not in the database (tests): the kind of business and its online store. */
+  industry?: string;
+  storeUrl?: string;
+  /** Where the customer wrote (default WhatsApp). Messenger and Instagram use the same seller (workflow 06). */
+  channel?: 'whatsapp' | 'messenger' | 'instagram';
 }
 
 export interface WhatsAppReplyResponse {
@@ -131,6 +136,13 @@ export interface WhatsAppReplyResponse {
    * url is public (WhatsApp and Messenger fetch it); path is for the dashboard.
    */
   photos?: Array<{ id: string; url: string; path: string; caption: string }>;
+  /**
+   * The message came from one of the owner's alert numbers (channel "whatsapp" only): replyText holds his
+   * waiting alerts or a short status, no lead is saved and nothing is escalated (alerts/ownerAlerts.ts).
+   */
+  isOwner?: boolean;
+  /** How many waiting owner alerts this reply delivers. */
+  ownerAlertsDelivered?: number;
 }
 
 export interface ImageGenerationRequest {
@@ -213,7 +225,11 @@ export interface VideoBuildResponse {
 }
 
 export interface CommentReplyRequest {
+  projectId?: string;
   projectSlug?: string;
+  /** The project's online store: its products and link are used when set. */
+  storeUrl?: string;
+  industry?: string;
   projectName?: string;
   platform?: 'facebook' | 'instagram';
   commenterName?: string;

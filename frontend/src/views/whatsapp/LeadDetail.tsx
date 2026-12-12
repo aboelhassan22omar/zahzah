@@ -29,10 +29,13 @@ function useLeadStatus(lead: WhatsAppLead) {
 export function LeadActions({ lead, quiet, className }: { lead: WhatsAppLead; quiet?: boolean; className?: string }) {
   const { tr } = useOrbit();
   const { answered, saving } = useLeadStatus(lead);
+  // Messenger and Instagram customers have no phone: their chat is in the page inbox.
+  const meta = /^(messenger|instagram):/.exec(lead.phone)?.[1];
+  const href = meta ? (meta === 'instagram' ? 'https://www.instagram.com/direct/inbox/' : 'https://business.facebook.com/latest/inbox/all') : waLink(lead.phone);
   return (
     <div className={cx('flex gap-2', className)}>
       <a
-        href={waLink(lead.phone)}
+        href={href}
         target="_blank"
         rel="noreferrer"
         className={cx(
@@ -41,7 +44,7 @@ export function LeadActions({ lead, quiet, className }: { lead: WhatsAppLead; qu
         )}
       >
         <MessageCircle className="size-4" aria-hidden />
-        {lead.needsHuman ? tr('Reply', 'رد عليه') : tr('Message on WhatsApp', 'كلمه على واتساب')}
+        {lead.needsHuman ? tr('Reply', 'رد عليه') : meta ? tr('Open the chat', meta === 'instagram' ? 'افتح الشات على إنستجرام' : 'افتح الشات على ماسنجر') : tr('Message on WhatsApp', 'كلمه على واتساب')}
       </a>
       {lead.needsHuman && (
         <Button

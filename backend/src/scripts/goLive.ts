@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config/env.js';
 import { closePool, query, withTransaction } from '../db/pool.js';
+import { ownerAlertStatus } from '../alerts/ownerAlerts.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const RESET_MARKER = 'go-live-reset';
@@ -26,7 +27,7 @@ const SAMPLE_PHONES = [
   '+201005550199', '+201009988771', '+201009998811', '+201112223344', '+201118889900', '+201224455660',
 ];
 const DEMO_TABLES = [
-  'media_buyer_actions', 'whatsapp_leads', 'paid_ad_campaigns', 'content_posts', 'notifications', 'competitors',
+  'owner_alerts', 'media_buyer_actions', 'whatsapp_leads', 'paid_ad_campaigns', 'content_posts', 'notifications', 'competitors',
   'weekly_reports', 'daily_analytics_snapshots', 'automation_runs',
 ] as const;
 
@@ -59,9 +60,10 @@ function checkSecrets(): void {
 
 function checkProviders(): void {
   section('Accounts in .env');
-  if (config.anthropicApiKey) report('ok', 'Claude key is set.');
-  else if (config.geminiApiKey) report('warn', 'No ANTHROPIC_API_KEY: posts and replies are written by Gemini.');
-  else report('fail', 'No ANTHROPIC_API_KEY and no GEMINI_API_KEY: posts and replies would come from fixed templates.');
+  // AI = Google Gemini only, with the free key from https://aistudio.google.com (owner, 2026-12-12). No Claude key.
+  if (config.geminiApiKey) report('ok', `GEMINI_API_KEY is set (free AI Studio key): replies, captions, comments, the Friday report and the competitor radar use ${config.geminiTextModel}, then the lite model, then templates.`);
+  else report('fail', 'GEMINI_API_KEY is empty: get the free key at https://aistudio.google.com/apikey (your Google account), else every reply comes from fixed templates.');
+  if (config.aiDemoMode) report('warn', 'AI_DEMO_MODE is on: no AI is used. Set AI_DEMO_MODE=false.');
 
   const s3 = config.s3;
   const s3Ready = Boolean(s3.endpoint && s3.bucket && s3.accessKeyId && s3.secretAccessKey && s3.publicBaseUrl);
@@ -81,14 +83,18 @@ function checkProviders(): void {
   if (!raw('WHATSAPP_VERIFY_TOKEN') || raw('WHATSAPP_VERIFY_TOKEN') === 'pocket-pager-wa-verify-2026') {
     report('warn', 'WHATSAPP_VERIFY_TOKEN is empty or the sample from .env.example: pick your own.');
   }
-  need(['WHATSAPP_ALERT_TEMPLATE'], 'owner alerts and the Friday report only arrive within 24 hours of a message from that phone.', 'warn');
+  // Owner alerts are free text (no paid template): they arrive while the owner's phone wrote to the bot number in
+  // the last 24 hours, else they wait for his next message (alerts/ownerAlerts.ts).
+  if (config.whatsapp.alertTemplate) report('ok', 'WHATSAPP_ALERT_TEMPLATE is set (optional, paid per message): used only when the owner did not write in 24 hours.');
+  else report('ok', 'Owner alerts are free: send any message (e.g. "صباح الخير") from your alert phone to the bot number once a day, and every alert reaches you. Missed ones arrive together with your next message.');
 
   const tiktokClient = Boolean(config.tiktok.clientKey && config.tiktok.clientSecret);
   if (tiktokClient && config.tiktok.redirectUri.startsWith('https://')) report('ok', 'TikTok can be connected from the dashboard (project settings).');
   else if (config.tiktok.accessToken) report('warn', 'TikTok uses TIKTOK_ACCESS_TOKEN, which ends after 24 hours. Set TIKTOK_CLIENT_KEY/SECRET and TIKTOK_REDIRECT_URI, then connect from the dashboard.');
   else report('warn', 'TikTok is not set up: TikTok posts stay waiting.');
 
-  const webhookBase = raw('N8N_WEBHOOK_BASE_URL');
+  // Production writes N8N_WEBHOOK_BASE_URL (deploy.sh); n8n itself reads WEBHOOK_URL.
+  const webhookBase = raw('N8N_WEBHOOK_BASE_URL') || raw('WEBHOOK_URL');
   if (webhookBase.startsWith('https://')) report('ok', `Webhooks are public at ${webhookBase}.`);
   else report('fail', 'N8N_WEBHOOK_BASE_URL must be the public https address (Cloudflare Tunnel) so Meta can reach the webhooks.');
 }
@@ -133,6 +139,14 @@ async function checkDatabase(): Promise<boolean> {
     else report('ok', `${name}: price and phones set. Price shown to customers: "${String(p.public_price_summary).replace(/\s+/g, ' ').slice(0, 90)}"`);
     const pages = [p.fb_page_id || p.fb_page_url, p.ig_account_id || p.ig_profile_url, p.tiktok_handle || p.tiktok_profile_url];
     if (pages.some((x) => !x)) report('warn', `${name}: not every page (Facebook, Instagram, TikTok) is filled in; those are skipped.`);
+  }
+
+  // When each owner phone last wrote to the bot number (the free 24-hour window for alerts).
+  const owners = await ownerAlertStatus().catch(() => []);
+  for (const o of owners) {
+    const waiting = o.pending ? `, ${o.pending} alert${o.pending === 1 ? '' : 's'} waiting` : '';
+    if (o.windowOpen) report('ok', `${o.phone}: wrote to the bot number in the last 24 hours, alerts arrive now${waiting}.`);
+    else report('warn', `${o.phone}: has not written to the bot number in the last 24 hours${waiting}. Send any message (e.g. "صباح الخير") from it to the bot number.`);
   }
   return true;
 }

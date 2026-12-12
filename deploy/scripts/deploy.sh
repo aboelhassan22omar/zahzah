@@ -38,6 +38,13 @@ if [ ! -f .env.internal ]; then
   } > .env.internal
 fi
 
+# The online store signs its new orders with this (POST /api/integrations/store/orders). Made once
+# unless the owner set it in .env.app; the store's admin needs the same value.
+if ! grep -qE '^STORE_WEBHOOK_SECRET=.+' .env.internal && ! grep -qE '^STORE_WEBHOOK_SECRET=.+' .env.app 2>/dev/null; then
+  echo "STORE_WEBHOOK_SECRET=$(random 48)" >> .env.internal
+  log "created STORE_WEBHOOK_SECRET for the online store; read it with: grep STORE_WEBHOOK_SECRET $APP_DIR/.env.internal"
+fi
+
 # 2. The owner's settings.
 [ -s .env.app ] || fail ".env.app is missing: set the PROD_ENV_FILE secret for the first deploy (deploy/README.md)."
 grep -qE '^OWNER_PASSWORD=.+' .env.app || fail "OWNER_PASSWORD is missing in .env.app."
@@ -50,6 +57,7 @@ grep -qE '^OWNER_PASSWORD=.+' .env.app || fail "OWNER_PASSWORD is missing in .en
   echo "DEMO_MODE=false"
   echo "AI_DEMO_MODE=false"
   echo "PUBLIC_MEDIA_BASE_URL=https://zahzah.aurexis.cc"
+  echo "N8N_WEBHOOK_BASE_URL=https://zahzah.aurexis.cc"
   echo "TIKTOK_REDIRECT_URI=https://zahzah.aurexis.cc/api/integrations/tiktok/callback"
 } > .env
 chmod 600 .env .env.internal .env.app

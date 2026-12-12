@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { config } from '../config/env.js';
-import { FONTS_DIR, FONT_FILES, fontsAvailable } from './fonts.js';
+import { fontsAvailable, presentFontFiles } from './fonts.js';
 
 let cached: { at: number; ok: boolean } | undefined;
 
@@ -79,8 +79,9 @@ export async function withRenderDir<T>(work: (dir: string) => Promise<T>): Promi
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orbit-render-'));
   try {
     await fs.mkdir(path.join(dir, 'fonts'));
+    // Plex plus every brand face that is present; libass finds them by family name.
     await Promise.all(
-      FONT_FILES.map((file) => fs.copyFile(path.join(FONTS_DIR, file), path.join(dir, 'fonts', file)))
+      presentFontFiles().map((file) => fs.copyFile(file, path.join(dir, 'fonts', path.basename(file))))
     );
     return await work(dir);
   } finally {

@@ -309,6 +309,11 @@ export class LocalDemoRepository implements GrowthRepository {
     return next;
   }
 
+  /** Local mode has no store to read: the state stays as it is. */
+  async syncStore(_projectId: string): Promise<DemoStoreState> {
+    return this.readRaw();
+  }
+
   async updateProjectChannels(projectId: string, patch: Partial<ProjectChannelsPatch>): Promise<DemoStoreState> {
     const current = this.readRaw();
     const cleanOptionalUrl = (val: string | undefined): string | undefined => {
@@ -361,6 +366,7 @@ export class LocalDemoRepository implements GrowthRepository {
             : {}),
           ...(patch.fbPageId !== undefined ? { fbPageId: patch.fbPageId.trim() } : {}),
           ...(patch.fbPageUrl !== undefined ? { fbPageUrl: cleanOptionalUrl(patch.fbPageUrl) } : {}),
+          ...(patch.storeUrl !== undefined ? { storeUrl: cleanOptionalUrl(patch.storeUrl)?.replace(/\/+$/, '') } : {}),
           ...(patch.igAccountId !== undefined ? { igAccountId: patch.igAccountId.trim() } : {}),
           ...(patch.igProfileUrl !== undefined ? { igProfileUrl: cleanOptionalUrl(patch.igProfileUrl) } : {}),
           ...(patch.tiktokHandle !== undefined ? { tiktokHandle: patch.tiktokHandle.trim() } : {}),
@@ -691,6 +697,11 @@ export class LocalDemoRepository implements GrowthRepository {
     const next: DemoStoreState = { ...current, library: (current.library ?? []).filter((item) => item.id !== itemId) };
     this.saveState(next);
     return next;
+  }
+
+  async runCompetitorRadar(): Promise<DemoStoreState> {
+    // The browser demo has no internet search: the real dashboard does it with the backend.
+    throw new Error('البحث عن المنافسين على النت شغال في النسخة الحقيقية بس، مش في التجربة.');
   }
 
   async removeCompetitor(id: string): Promise<DemoStoreState> {

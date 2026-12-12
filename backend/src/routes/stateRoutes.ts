@@ -25,6 +25,7 @@ import {
   type ProjectFields,
 } from '../repo/mutations.js';
 import { HttpError, type JsonBody, type Route, type RouteContext } from './http.js';
+import { storeOrigin, syncProjectStore } from '../store/storeCatalog.js';
 import {
   PLATFORMS,
   optionalBoolean,
@@ -85,7 +86,19 @@ function projectSettings(body: JsonBody): ProjectFields {
     brandAccent: brandColor(body, 'brandAccent'),
     brandStyle: optionalEnum(body, 'brandStyle', ['flood', 'deep', 'paper'] as const),
     salesFacts: optionalText(body, 'salesFacts', 6000),
+    storeUrl: storeUrl(body),
   };
+}
+
+/** The store's address only (https://shop.example), so product links can be checked against it. */
+function storeUrl(body: JsonBody): string | undefined {
+  const value = optionalUrl(body, 'storeUrl');
+  if (!value) return value;
+  const origin = storeOrigin(value);
+  if (!origin?.startsWith('https://')) {
+    throw new HttpError(400, 'Field "storeUrl" must be an https address.', { ar: 'لينك المتجر لازم يبدأ بـ https://' });
+  }
+  return origin;
 }
 
 function brandColor(body: JsonBody, field = 'brandColor'): string | undefined {
@@ -135,8 +148,23 @@ export const stateRoutes: Route[] = [
     path: '/api/projects/:id/channels',
     handler: mutation(async ({ params, body }) => {
       const fields = projectSettings(body);
+      const project = await findProject(params.id);
       // A new brand kit: every waiting post and video is drawn again, in the background.
-      if (await updateProject((await findProject(params.id)).id, fields)) void renderMissingAssets().catch(() => undefined);
+      if (await updateProject(project.id, fields)) void renderMissingAssets().catch(() => undefined);
+      // A new store link: its products are read now, in the background.
+      if (fields.storeUrl && fields.storeUrl !== project.storeUrl) void syncProjectStore(project.id).catch(() => undefined);
+    }),
+  },
+  // The online store: read its products now (it is also read every 30 minutes).
+  {
+    method: 'POST',
+    path: '/api/projects/:id/store/sync',
+    handler: mutation(async ({ params }) => {
+      const project = await findProject(params.id);
+      if (!project.storeUrl) throw new HttpError(409, 'This project has no store link.', { ar: 'اكتب لينك المتجر الأول واحفظ.' });
+      const result = await syncProjectStore(project.id);
+      if (!result.ok) throw new HttpError(502, 'The store could not be read.', { ar: result.error ?? 'المتجر مردش دلوقتي.' });
+      return undefined;
     }),
   },
   // The project library: photos and videos uploaded as the raw request body (see repo/library.ts).

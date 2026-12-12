@@ -16,6 +16,15 @@ const CHANNELS: { platform: Platform; url: keyof Links; id: 'fbPageId' | 'igAcco
   { platform: 'tiktok', url: 'tiktokProfileUrl', id: 'tiktokHandle', placeholder: 'https://www.tiktok.com/@…', idEn: 'TikTok handle', idAr: 'يوزر تيك توك' },
 ];
 
+/** When the store was last read, in the owner's words. */
+function storeHint(sync: { syncedAt: string; productCount: number; error?: string } | undefined): string {
+  if (!sync) return 'مثلاً: https://al-amira.aurexis.cc';
+  if (sync.error) return sync.error;
+  if (!sync.syncedAt) return 'لسه بنقرا المنتجات…';
+  const time = new Date(sync.syncedAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' });
+  return `آخر تحديث ${time}: ${sync.productCount} منتج.`;
+}
+
 export default function ChannelsDialog() {
   const { project, tr, isAr, locale, run, isPending, openDialog } = useOrbit();
   const p = project!; // App only renders this with a selected project
@@ -37,12 +46,13 @@ export default function ChannelsDialog() {
   const [brand, setBrand] = useState({ brandColor: p.brandColor, brandAccent: p.brandAccent ?? '', brandStyle: p.brandStyle ?? ('deep' as BrandStyle) });
   const brandChanged = brand.brandColor !== p.brandColor || brand.brandAccent !== (p.brandAccent ?? '') || brand.brandStyle !== (p.brandStyle ?? 'deep');
   const [salesFacts, setSalesFacts] = useState(p.salesFacts ?? '');
+  const [storeUrl, setStoreUrl] = useState(p.storeUrl ?? '');
   const set = (patch: Partial<ProjectForm>) => setForm((f) => ({ ...f, ...patch }));
   const close = () => openDialog(null);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const brandPatch = { brandColor: brand.brandColor, brandStyle: brand.brandStyle, ...(brand.brandAccent ? { brandAccent: brand.brandAccent } : {}) };
-    const ok = await run((r) => r.updateProjectChannels(p.id, { ...form, ...links, ...toNumbers(form), ...brandPatch, salesFacts }), {
+    const ok = await run((r) => r.updateProjectChannels(p.id, { ...form, ...links, ...toNumbers(form), ...brandPatch, salesFacts, storeUrl }), {
       key: 'channels',
       success: brandChanged ? 'اتحفظ. كل البوستات اللي لسه منزلتش هتترسم بالشكل الجديد' : tr('Saved', 'اتحفظ'),
     });
@@ -112,6 +122,24 @@ export default function ChannelsDialog() {
         <Group title="البوت يعرف إيه عن المنتج" hint="اللي بيرد على العملاء ذكاء اصطناعي بيفكر من الكلام ده ومن ملف المخ (brain/اسم-المشروع.md)، ومش بيألف حاجة. اكتب كل معلومة في سطر.">
           <Field label="معلومات المنتج" className="sm:col-span-2" hint="مثلاً: مناسب للكافيه الصغير بفرع واحد. التشغيل بياخد 5 دقايق. شغال مع أي كاشير.">
             {(a) => <Textarea {...a} dir="auto" rows={6} maxLength={6000} value={salesFacts} onChange={(e) => setSalesFacts(e.target.value)} />}
+          </Field>
+        </Group>
+        <Group title="المتجر" hint="البوت بيقرا منه المنتجات والأسعار والألوان ومصاريف الشحن كل نص ساعة، وبيبعت للعميلة لينك القطعة بالظبط. مفيش لينك تاني بيتبعت غير لينكات المتجر ده.">
+          <Field label="لينك المتجر" className="sm:col-span-2" hint={storeHint(p.storeSync)}>
+            {(a) => (
+              <span className="flex flex-wrap items-center gap-2">
+                <Input {...a} type="url" dir="ltr" className="min-w-0 flex-1" placeholder="https://…" value={storeUrl} onChange={(e) => setStoreUrl(e.target.value)} />
+                {p.storeUrl && (
+                  <Button
+                    type="button"
+                    loading={isPending('store-sync')}
+                    onClick={() => void run((r) => r.syncStore(p.id), { key: 'store-sync', success: 'المنتجات اتحدّثت' })}
+                  >
+                    حدّث المنتجات
+                  </Button>
+                )}
+              </span>
+            )}
           </Field>
         </Group>
         <Group title={tr('Pages', 'صفحاتك')} hint={tr('The link is for you. The ID is what publishing and metrics use.', 'الرقم (ID) هو اللي بنقدر ننشر بيه. هتلاقيه في إعدادات الصفحة.')}>

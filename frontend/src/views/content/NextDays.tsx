@@ -5,7 +5,7 @@ import { addDays } from '../../data/dates';
 import { useOrbit } from '../../app/OrbitContext';
 import { Button, EmptyState, Panel } from '../../ui';
 import { cairoDay, countAr, cx, fmtDay, fmtWeekday } from '../../lib/format';
-import { PostVisual } from './PostVisual';
+import { DownloadMedia, PostVisual } from './PostVisual';
 import { ChangeForm, FeedPreview, PostSheet, PostWhere, postKey, ReviewBadge, RevisionLine, useWhenLine, type PostDraft } from './PostReview';
 import { countPosts, isLate, isQueued, needsReview, publishedOn, sayDay, sayTime, sayWhen } from './posts';
 
@@ -352,6 +352,7 @@ function ReviewCard({ post, headline, said, note, setNote, hasDraft, locked, onA
       </header>
       <div className="pop-in md:col-start-1 md:row-span-2 md:row-start-1">
         <FeedPreview post={post} className={cx('mx-auto', post.mediaType === 'short_video' ? 'max-w-72 md:w-72' : 'max-w-md md:w-88')} />
+        <div className="mt-3 flex justify-center"><DownloadMedia post={post} /></div>
       </div>
       {note !== undefined ? (
         <ChangeForm post={post} note={note} setNote={setNote} onSubmit={onRegenerate} className="pt-5 md:col-start-2 md:pt-0" />

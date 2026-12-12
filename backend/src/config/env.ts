@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { normalizePhone } from '../lib/phone.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const servicesDir = path.resolve(currentDir, '../..');
@@ -86,6 +87,10 @@ export interface ServicesConfig {
   publicMediaBaseUrl: string;
   /** Folder with the reply bot's brain files (brain/<slug>.md). */
   brainDir: string;
+  /** Shared secret the online store sends as "Authorization: Bearer ..." with every new order. */
+  storeWebhookSecret: string;
+  /** WhatsApp Cloud API, for owner alerts the backend sends itself (store orders). */
+  whatsapp: { phoneNumberId: string; accessToken: string; alertTemplate: string; alertTemplateLang: string; graphVersion: string };
   s3: S3Config;
   tiktok: TikTokConfig;
 }
@@ -100,7 +105,8 @@ export const config: ServicesConfig = {
   ),
   ownerEmail: env('OWNER_EMAIL', 'owner@growthcommand.local').toLowerCase(),
   ownerPassword: env('OWNER_PASSWORD'),
-  ownerPhone: env('OWNER_PHONE'),
+  // Written like the owner types it (01xxxxxxxxx); stored as +201xxxxxxxxx.
+  ownerPhone: normalizePhone(env('OWNER_PHONE')) ?? env('OWNER_PHONE'),
   sessionSecret: env('SESSION_SECRET'),
   serviceToken: env('SERVICE_TOKEN'),
   n8nInternalUrl: withoutTrailingSlash(env('N8N_INTERNAL_URL', 'http://localhost:5678')),
@@ -115,6 +121,14 @@ export const config: ServicesConfig = {
   mediaOutputDir: resolveMediaOutputDir(env('MEDIA_OUTPUT_DIR')),
   publicMediaBaseUrl: withoutTrailingSlash(env('PUBLIC_MEDIA_BASE_URL')),
   brainDir: path.resolve(rootDir, env('BRAIN_DIR', 'brain')),
+  storeWebhookSecret: env('STORE_WEBHOOK_SECRET'),
+  whatsapp: {
+    phoneNumberId: env('WHATSAPP_PHONE_NUMBER_ID'),
+    accessToken: env('WHATSAPP_ACCESS_TOKEN'),
+    alertTemplate: env('WHATSAPP_ALERT_TEMPLATE'),
+    alertTemplateLang: env('WHATSAPP_ALERT_TEMPLATE_LANG', 'ar'),
+    graphVersion: env('META_GRAPH_VERSION', 'v26.0'),
+  },
   s3: {
     endpoint: env('S3_ENDPOINT'),
     region: env('S3_REGION', 'auto'),

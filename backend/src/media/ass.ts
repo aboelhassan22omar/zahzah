@@ -1,4 +1,4 @@
-import { fontMetrics, type FontWeight } from './fonts.js';
+import { faceStyle, fontMetrics, resolveFace, type FontWeight } from './fonts.js';
 import type { FittedText } from './textLayout.js';
 
 /**
@@ -98,6 +98,8 @@ export interface TextStyle extends Timing {
   color: string;
   opacity?: number;
   rotate?: number;
+  /** Extra space between letters in pixels (Latin only: Arabic letters must stay joined). */
+  spacing?: number;
 }
 
 type Align = 'left' | 'center' | 'right';
@@ -106,6 +108,18 @@ const bgr = (hex: string): string => `&H${hex.slice(5, 7)}${hex.slice(3, 5)}${he
 const alpha = (opacity = 1): string =>
   `&H${Math.round((1 - Math.min(1, Math.max(0, opacity))) * 255).toString(16).padStart(2, '0').toUpperCase()}&`;
 const num = (value: number): string => String(Math.round(value * 100) / 100);
+
+/** ASS colour (&HBBGGRR&) and alpha (&HAA&, 00 = opaque) values, for hand-written override tags. */
+export const assColor = bgr;
+export const assAlpha = alpha;
+export const assNum = num;
+
+/** A path as an ASS drawing body (\p4: 1/8 px units). */
+export function drawing(path: Path): string {
+  return path
+    .map(([command, ...values]) => `${command} ${values.map((v) => Math.round((v as number) * 8)).join(' ')}`)
+    .join(' ');
+}
 
 function timestamp(seconds: number): string {
   const cs = Math.max(0, Math.round(seconds * 100));
@@ -123,9 +137,7 @@ export class AssDocument {
 
   shape(path: Path, style: ShapeStyle): this {
     // \p4 = coordinates in 1/8 px. The document-sized anchor keeps the origin at 0,0.
-    const body = path
-      .map(([command, ...values]) => `${command} ${values.map((v) => Math.round((v as number) * 8)).join(' ')}`)
-      .join(' ');
+    const body = drawing(path);
     const blur = style.blur ? `\\blur${num(style.blur)}` : '';
     this.push(
       style,
@@ -138,8 +150,11 @@ export class AssDocument {
   }
 
   /** One line of text; `y` is the vertical middle of the line's em box. */
-  line(text: string, x: number, y: number, emPx: number, weight: FontWeight, align: Align, style: TextStyle): this {
+  line(text: string, x: number, y: number, emPx: number, requested: FontWeight, align: Align, style: TextStyle): this {
+    // Colour tags (one gold word) are not text: the face is chosen for the letters only.
+    const weight = resolveFace(requested, text.replace(/\{[^}]*\}/g, ''));
     const metrics = fontMetrics(weight);
+    const face = faceStyle(weight);
     const fontSize = (emPx * metrics.lineUnits) / metrics.unitsPerEm;
     // libass centres the ascent+descent box; shift so the baseline lands on y + 0.34em.
     const baselineFromTop = (emPx * metrics.ascentUnits) / metrics.unitsPerEm;
@@ -150,7 +165,7 @@ export class AssDocument {
       style,
       x,
       top,
-      `\\an${anchor}\\fs${num(fontSize)}\\b${weight === 'bold' ? 1 : 0}\\1c${bgr(style.color)}\\1a${alpha(style.opacity)}\\bord0\\shad0${rotate}`,
+      `\\an${anchor}\\fn${face.family}\\fs${num(fontSize)}\\b${face.bold ? 1 : 0}${style.spacing ? `\\fsp${num(style.spacing)}` : ''}\\1c${bgr(style.color)}\\1a${alpha(style.opacity)}\\bord0\\shad0${rotate}`,
       text
     );
     return this;
@@ -165,6 +180,15 @@ export class AssDocument {
       });
     });
     return y + text.heightPx;
+  }
+
+  /**
+   * A hand-written event: `tags` are override tags without braces, `body` the text or drawing.
+   * Style "K" draws an opaque box behind every glyph (karaoke highlight), "D" is the plain style.
+   */
+  event(start: number, end: number, tags: string, body: string, options: { layer?: number; style?: 'D' | 'K' } = {}): this {
+    this.events.push(`Dialogue: ${options.layer ?? 0},${timestamp(start)},${timestamp(end)},${options.style ?? 'D'},,0,0,0,,{${tags}}${body}`);
+    return this;
   }
 
   private push(timing: Timing, x: number, y: number, tags: string, body: string): void {
@@ -192,6 +216,8 @@ export class AssDocument {
       'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
       // Encoding -1 = detect the paragraph direction from the text (Arabic reads right to left).
       'Style: D,IBM Plex Sans Arabic,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,-1',
+      // BorderStyle 3: libass draws a box per glyph in the outline colour (\\3c, \\3a per word).
+      'Style: K,IBM Plex Sans Arabic,40,&H00FFFFFF,&H00FFFFFF,&HFF000000,&HFF000000,1,0,0,0,100,100,0,0,3,12,0,7,0,0,0,-1',
       '',
       '[Events]',
       'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',

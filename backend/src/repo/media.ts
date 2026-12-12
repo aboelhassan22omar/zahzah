@@ -3,6 +3,111 @@ import { generateBrandImage } from '../gemini/geminiImageService.js';
 import type { CopyGenerationResponse } from '../types/index.js';
 import { buildShortVideo } from '../video/videoBuilderService.js';
 import { insertNotification } from './mutations.js';
+import { productPhotosFor } from './library.js';
+import { brandKitFor, isFashionKit, storeOrigin, type BrandKit } from '../media/brandKit.js';
+import { chooseLayout, layoutFits, type FashionLayout, type Promises } from '../media/fashionPoster.js';
+import { mediaPath } from '../media/mediaFiles.js';
+import {
+  adColoursOnly,
+  bakedCatalog,
+  chooseProduct,
+  productCatalog,
+  productShots,
+  storePromises,
+  type ProductCopyFacts,
+  type ProductFacts,
+  type Shot,
+} from '../media/productSource.js';
+
+/** Copy as the content engine hands it over: with the real product the post is about. */
+export type CopyWithProduct = CopyGenerationResponse & { product?: ProductCopyFacts };
+
+function hashOf(value: string): number {
+  let h = 2166136261;
+  for (const char of value) h = Math.imul(h ^ char.charCodeAt(0), 16777619) >>> 0;
+  return h;
+}
+
+/** Promises printed only when both the brand folder and (when it answers) the store confirm them. */
+async function confirmedPromises(kit: BrandKit, origin: string | undefined): Promise<Promises | undefined> {
+  const own = kit.assets?.store;
+  if (!own) return undefined;
+  const live = await storePromises(origin);
+  return {
+    cashOnDelivery: own.cashOnDelivery && (live?.cashOnDelivery ?? true),
+    shipsToAllGovernorates: own.shipsToAllGovernorates && (live?.shipsToAllGovernorates ?? true),
+  };
+}
+
+/**
+ * The real piece a fashion post shows, with its pictures: Library photos first, then the store,
+ * then the baked catalogue. Undefined for other kinds of business.
+ */
+export async function productForPost(params: {
+  kit: BrandKit;
+  projectId: string;
+  storeUrl?: string;
+  text: string;
+  preferSlug?: string;
+  seed: string;
+  maxShots?: number;
+}): Promise<{ product: ProductFacts; shots: Shot[]; promises?: Promises; origin?: string } | undefined> {
+  if (!isFashionKit(params.kit)) return undefined;
+  const origin = storeOrigin(params.storeUrl) ?? params.kit.assets?.store?.origin;
+  const library = (await productPhotosFor(params.projectId).catch(() => [])).map((photo) => ({
+    path: mediaPath(photo.fileName),
+    label: photo.label,
+  }));
+  const catalog = await productCatalog(params.kit, origin);
+  const choice = chooseProduct({ catalog, library, textValue: params.text, preferSlug: params.preferSlug, rotation: hashOf(params.seed) });
+  let shots = choice ? await productShots(choice, origin, params.maxShots ?? 9) : [];
+  let product = choice?.product;
+  // A fashion post is never drawn without the real piece: when the store's pictures did not come,
+  // the brand's own baked catalogue (always in the image) gives the picture.
+  if (shots.length === 0) {
+    const baked = adColoursOnly(bakedCatalog(params.kit), params.kit.assets?.adColours ?? []);
+    const fallback = chooseProduct({ catalog: baked, library: [], textValue: params.text, preferSlug: params.preferSlug ?? product?.slug, rotation: hashOf(params.seed) });
+    if (fallback) {
+      shots = await productShots(fallback, undefined, params.maxShots ?? 9);
+      product = fallback.product;
+    }
+  }
+  if (!product || shots.length === 0) return undefined;
+  return { product, shots, promises: await confirmedPromises(params.kit, origin), origin };
+}
+
+/**
+ * Which poster a fashion post gets: the ad layouts (offer: huge real price; hook: tilted headline)
+ * come up most, the catalogue layouts in between, so a feed never repeats one look.
+ */
+const LAYOUT_ROTATION: readonly FashionLayout[] = ['offer', 'hook', 'window', 'offer', 'colours', 'hook', 'trust'];
+
+export function layoutForPost(seed: number, product: ProductFacts, shots: Shot[], promises?: Promises): FashionLayout {
+  const wanted = LAYOUT_ROTATION[Math.abs(seed) % LAYOUT_ROTATION.length];
+  return layoutFits(wanted, product, shots, promises) ? wanted : chooseLayout(seed, product, shots, promises);
+}
+
+/**
+ * The look of fashion posts and reels changed (2026-12-12: ad posters, story reels). Waiting posts
+ * of fashion projects that still carry an older picture or video are drawn again, once per version.
+ */
+const RENDERER_VERSION = 'fashion-media-v3-2026-12-12';
+
+async function redrawOutdatedFashionMedia(): Promise<void> {
+  const [{ done }] = await query(`SELECT EXISTS (SELECT 1 FROM data_migrations WHERE id = $1) AS done`, [RENDERER_VERSION]);
+  if (done) return;
+  const projects = await query(`SELECT id, slug, COALESCE(NULLIF(name_ar, ''), name) AS name, industry FROM projects`);
+  const fashion = projects.filter((p) => isFashionKit(brandKitFor({ slug: p.slug, name: p.name, industry: p.industry ?? undefined }))).map((p) => p.id);
+  if (fashion.length > 0) {
+    const cleared = await query(
+      `UPDATE content_posts SET asset_url = NULL
+       WHERE project_id = ANY($1::uuid[]) AND status <> 'published' AND asset_url IS NOT NULL RETURNING id`,
+      [fashion]
+    );
+    if (cleared.length) console.log(`[media] ${cleared.length} waiting fashion posts get the new pictures and videos`);
+  }
+  await query(`INSERT INTO data_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`, [RENDERER_VERSION]);
+}
 
 /** Renders run one after another: FFmpeg already uses every core. */
 let renderChain: Promise<void> = Promise.resolve();
@@ -10,6 +115,7 @@ const queued = new Set<string>();
 
 /** Draws every unpublished post that has no image or video yet (after a restart, or after its text changed). */
 export async function renderMissingAssets(): Promise<number> {
+  await redrawOutdatedFashionMedia().catch((err) => console.error('[media] could not mark old fashion pictures:', err));
   const rows = await query(`SELECT id FROM content_posts WHERE asset_url IS NULL AND status <> 'published' ORDER BY scheduled_for`);
   for (const row of rows) queueRender(row.id);
   return rows.length;
@@ -34,9 +140,10 @@ export function queueRender(postId: string, copy?: CopyGenerationResponse): void
 }
 
 async function renderPost(postId: string, copy?: CopyGenerationResponse): Promise<void> {
+  // store_url is read through to_jsonb: it may not exist yet in every database.
   const [post] = await query(
     `SELECT c.*, p.slug, COALESCE(NULLIF(p.name_ar, ''), p.name) AS project_name, p.brand_color, p.industry,
-            p.brand_accent, p.brand_style, p.ig_account_id, p.tiktok_handle
+            p.brand_accent, p.brand_style, p.ig_account_id, p.tiktok_handle, to_jsonb(p) ->> 'store_url' AS store_url
      FROM content_posts c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`,
     [postId]
   );
@@ -53,6 +160,27 @@ async function renderPost(postId: string, copy?: CopyGenerationResponse): Promis
     brandStyle: (post.brand_style as 'flood' | 'deep' | 'paper' | null) ?? undefined,
     brandHandle: handle?.trim(),
   };
+  const kit = brandKitFor({
+    slug: brand.projectSlug,
+    name: brand.projectName,
+    color: brand.brandColor,
+    accent: brand.brandAccent,
+    style: brand.brandStyle,
+    handle: brand.brandHandle,
+    industry: post.industry ?? undefined,
+  });
+  const piece = await productForPost({
+    kit,
+    projectId: post.project_id,
+    storeUrl: post.store_url ?? undefined,
+    text: `${post.title}\n${post.caption ?? ''}`,
+    preferSlug: (copy as CopyWithProduct | undefined)?.product?.slug,
+    seed: String(postId),
+    maxShots: isVideo ? 5 : 9,
+  }).catch((err) => {
+    console.error(`[media] post ${postId}: no product pictures:`, err);
+    return undefined;
+  });
   let assetUrl = '';
   let durationSeconds: number | null = null;
   try {
@@ -64,6 +192,21 @@ async function renderPost(postId: string, copy?: CopyGenerationResponse): Promis
         ctaText: post.cta_text ?? undefined,
         scenes: copy?.videoScriptScenes.length ? copy.videoScriptScenes : undefined,
         durationSeconds: copy ? undefined : (post.video_duration_sec ?? undefined),
+        ...(piece && piece.shots.length > 0
+          ? {
+              fashion: {
+                kit,
+                product: piece.product,
+                shots: piece.shots,
+                promises: piece.promises,
+                // The copy's first two scenes are the hook and the desire; without copy, the headline.
+                hook: copy?.videoScriptScenes[0]?.overlayTextAr || post.visual_headline || undefined,
+                desire: copy?.videoScriptScenes[1]?.overlayTextAr,
+                voice: copy?.videoScriptScenes.slice(0, 2).map((scene) => scene.voiceoverAr ?? '').filter(Boolean),
+                seed: hashOf(`${postId}|story`),
+              },
+            }
+          : {}),
       });
       assetUrl = video.publicUrl;
       durationSeconds = Math.round(video.durationSeconds);
@@ -77,6 +220,17 @@ async function renderPost(postId: string, copy?: CopyGenerationResponse): Promis
         headline,
         subheadline: headline === post.title ? undefined : post.title,
         ctaText: post.cta_text ?? undefined,
+        ...(isFashionKit(kit)
+          ? {
+              fashion: {
+                kit,
+                product: piece?.product,
+                shots: piece?.shots ?? [],
+                promises: piece?.promises,
+                layout: piece ? layoutForPost(hashOf(`${postId}|layout`), piece.product, piece.shots, piece.promises) : 'window',
+              },
+            }
+          : {}),
       });
       // JPEG is the one format every publishing API accepts.
       assetUrl = image.jpegPublicUrl || image.publicUrl;

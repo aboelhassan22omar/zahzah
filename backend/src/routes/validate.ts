@@ -1,7 +1,7 @@
 import { HttpError, type JsonBody } from './http.js';
+import { normalizePhone } from '../lib/phone.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]{5,22}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const PLATFORMS = ['facebook', 'instagram', 'tiktok'] as const;
@@ -43,12 +43,17 @@ export function requiredText(body: JsonBody, field: string, maxLength = 500): st
   return value;
 }
 
+/** Saved as +201xxxxxxxxx whatever the owner typed (01xxxxxxxxx, +20, 0020, spaces, Arabic digits). */
 export function optionalPhone(body: JsonBody, field: string): string | undefined {
-  const value = optionalText(body, field, 30);
-  if (value && !PHONE_PATTERN.test(value)) {
-    throw invalid(`Field "${field}" must be a phone number, for example +201001234567.`);
+  const value = optionalText(body, field, 40);
+  if (!value) return value;
+  const phone = normalizePhone(value);
+  if (!phone) {
+    throw new HttpError(400, `Field "${field}" must be a phone number, for example 01012345678.`, {
+      ar: 'الرقم ده مش مظبوط. اكتبه زي 01012345678.',
+    });
   }
-  return value;
+  return phone;
 }
 
 export function optionalEmail(body: JsonBody, field: string): string | undefined {

@@ -1,6 +1,6 @@
 import type { Project } from '../types/domain';
 import type { WhatsAppSimulation } from './repository';
-import { factsOf, salesReply, type Turn } from '../views/whatsapp/salesBot';
+import { factsOf, retailReply, salesFlowOf, salesReply, type Turn } from '../views/whatsapp/salesBot';
 
 const ARABIC = /[؀-ۿ]/;
 
@@ -58,6 +58,19 @@ export function simulateWhatsAppReply(project: Project, rawText: string, history
   });
   const menuReply = (replyText: string, replySummary: string, extra: Partial<WhatsAppSimulation> = {}) =>
     reply(replyText, replySummary, { handledBy: 'deterministic_bot', mode: 'deterministic', ...extra });
+
+  // A shop (online store or clothes): no menu, no calls, the order is taken here (salesBot.ts retailReply).
+  if (salesFlowOf(project) === 'retail') {
+    if (detectEscalation(text)) {
+      return reply(
+        `حاضر 🌸 بلغت فريق ${name}، وهيردوا عليكي بنفسهم هنا على واتساب في أقرب وقت.`,
+        'محتاجة حد يرد عليها بنفسه، وبعتنالك تنبيه.',
+        { needsHuman: true, humanReason: 'العميلة طلبت حد من الفريق أو عندها شكوى', alertPhone: project.escalationPhone },
+      );
+    }
+    const step = retailReply({ brand: project.nameAr || project.name, price, facts: factsOf(project.salesFacts), history, message: text, shop: { storeUrl: project.storeUrl } });
+    return reply(step.reply, step.summary, { dealReady: step.dealReady, ...(step.dealReady ? { alertPhone: project.dealAlertPhone } : {}) });
+  }
 
   if (detectEscalation(text)) {
     return reply(

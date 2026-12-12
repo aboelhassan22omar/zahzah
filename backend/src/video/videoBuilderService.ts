@@ -10,6 +10,22 @@ import { mediaPath, resolveMediaImage, sanitizeSlug, uniqueBaseName } from '../m
 import { publishMedia } from '../media/mediaStorage.js';
 import { renderSceneBackground, sceneLook } from '../media/poster.js';
 import { buttonText, cleanDisplayText, fitText, isRtl, measureText } from '../media/textLayout.js';
+import { musicBedWav, wavSeconds } from '../media/musicBed.js';
+import { fashionPalette } from '../media/brandKit.js';
+import { reelVoiceover } from '../tts/ttsService.js';
+import { planStory, renderStoryReel, storyVoiceText, timeStory, voiceTempo, type StoryPlan } from './storyReel.js';
+import {
+  defaultVoiceover,
+  drawFashionOverlay,
+  FASHION_END_SEC,
+  MAX_REEL_SEC,
+  planFashionScenes,
+  REEL_CROWN,
+  renderEndStill,
+  renderSceneStills,
+  stretchScenes,
+  type FashionReelInput,
+} from './fashionReel.js';
 import type {
   RemotionCompositionProps,
   VideoBuildRequest,
@@ -28,6 +44,14 @@ const END_CARD_SEC = 2.6;
 const MAX_SCENES = 10;
 const MAX_TOTAL_SEC = 60;
 const RENDER_TIMEOUT_MS = 150_000;
+/** Story reels draw more per frame; a small server may need a few minutes. */
+const STORY_TIMEOUT_MS = 360_000;
+
+function hashSeed(value: string): number {
+  let h = 2166136261;
+  for (const char of value) h = Math.imul(h ^ char.charCodeAt(0), 16777619) >>> 0;
+  return h;
+}
 
 /** Encoding uses every core, so one video renders at a time. */
 const renderQueue = createQueue(1, 8);
@@ -161,7 +185,39 @@ function kenBurns(index: number, frames: number): string {
   ].join(':');
 }
 
-function buildFfmpegArgs(inputs: string[], clipSeconds: number[], total: number, output: string): string[] {
+export interface ReelExtras {
+  /** A fashion brand's product reel: real pictures only (video/fashionReel.ts). */
+  fashion?: FashionReelInput;
+  /** Spoken over the reel when a Gemini key is set; otherwise the scenes' voiceoverAr lines. */
+  voiceoverText?: string;
+}
+
+interface ReelAudio {
+  /** Music bed WAV as long as the reel. */
+  bed: string;
+  /** Voice-over WAV, starting after `voiceDelay` seconds. */
+  voice?: string;
+  voiceDelay?: number;
+}
+
+interface StaticLogo {
+  path: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Fades out at this time. */
+  until: number;
+}
+
+function buildFfmpegArgs(
+  inputs: string[],
+  clipSeconds: number[],
+  total: number,
+  output: string,
+  audio: ReelAudio,
+  logo?: StaticLogo
+): string[] {
   const chains = inputs.map((_, index) => {
     const frames = Math.round(clipSeconds[index] * FPS);
     // The end card stands still; the scenes move.
@@ -180,16 +236,43 @@ function buildFfmpegArgs(inputs: string[], clipSeconds: number[], total: number,
     chains.push(`[${last}][c${index}]xfade=transition=fade:duration=${CROSSFADE_SEC}:offset=${offset.toFixed(4)}[x${index}]`);
     last = `x${index}`;
   }
+  let extra = inputs.length;
+  const extraInputs: string[] = [];
+  if (logo) {
+    // The crown stays still while the photos move under it.
+    extraInputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', logo.path);
+    chains.push(
+      `[${extra}:v]scale=${Math.round(logo.w / 2) * 2}:${Math.round(logo.h / 2) * 2}:flags=lanczos,format=rgba,` +
+        `fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=${Math.max(0, logo.until - 0.45).toFixed(3)}:d=0.45:alpha=1[logo]`,
+      `[${last}][logo]overlay=${Math.round(logo.x)}:${Math.round(logo.y)}:eof_action=pass:format=auto[withlogo]`
+    );
+    last = 'withlogo';
+    extra += 1;
+  }
   chains.push(
-    `[${last}]setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,` +
+    `[${last}]format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,` +
       'ass=overlay.ass:fontsdir=fonts:shaping=complex,format=yuv420p[v]'
   );
+  // Never silent: the music bed, and the voice over it (the bed steps back while she speaks).
+  extraInputs.push('-i', audio.bed);
+  const bed = extra;
+  extra += 1;
+  if (audio.voice) {
+    extraInputs.push('-i', audio.voice);
+    const delay = Math.round((audio.voiceDelay ?? 0.5) * 1000);
+    chains.push(
+      `[${bed}:a]aresample=48000,volume=0.5[bed]`,
+      `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.15[voice]`,
+      `[bed][voice]amix=inputs=2:duration=first:normalize=0,afade=t=out:st=${Math.max(0, total - 0.6).toFixed(3)}:d=0.6[a]`
+    );
+  } else {
+    chains.push(`[${bed}:a]aresample=48000[a]`);
+  }
   return [
     ...inputs.flatMap((file) => ['-protocol_whitelist', 'file,pipe', '-i', file]),
-    // Platforms expect an audio track even when the clip is silent.
-    '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
+    ...extraInputs,
     '-filter_complex', chains.join(';'),
-    '-map', '[v]', '-map', `${inputs.length}:a`,
+    '-map', '[v]', '-map', '[a]',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '10M', '-bufsize', '20M',
     '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-g', String(FPS * 2),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
@@ -206,7 +289,17 @@ async function textFreeImage(filePath: string): Promise<string | undefined> {
   return fs.access(clean).then(() => clean, () => undefined);
 }
 
-export async function buildShortVideo(req: VideoBuildRequest): Promise<VideoBuildResponse> {
+/** Writes the voice-over (when there is one) and a music bed of `total` seconds into `dir`. */
+async function prepareAudio(dir: string, total: number, seed: string, voice?: Buffer): Promise<ReelAudio> {
+  const bed = path.join(dir, 'bed.wav');
+  await fs.writeFile(bed, musicBedWav(total, seed));
+  if (!voice) return { bed };
+  const file = path.join(dir, 'voice.wav');
+  await fs.writeFile(file, voice);
+  return { bed, voice: file, voiceDelay: 0.5 };
+}
+
+export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Promise<VideoBuildResponse> {
   await fs.mkdir(config.mediaOutputDir, { recursive: true });
 
   const engine: VideoEngine = req.engine === 'remotion' ? 'remotion' : 'ffmpeg';
@@ -224,9 +317,22 @@ export async function buildShortVideo(req: VideoBuildRequest): Promise<VideoBuil
   const images = await Promise.all(givenImages.map(resolveMediaImage));
   const photos = (await Promise.all(images.map(textFreeImage))).filter((file): file is string => Boolean(file));
 
-  const scenes = normaliseScenes(req);
-  const seconds = planDurations(scenes, req.durationSeconds);
-  const total = seconds.reduce((sum, value) => sum + value, 0) + END_CARD_SEC;
+  const fashion = req.fashion && req.fashion.shots.length > 0 ? req.fashion : undefined;
+  const fashionScenes = fashion ? planFashionScenes(fashion) : [];
+  const scenes = fashion
+    ? fashionScenes.map((scene, index) => ({
+        sceneNumber: index + 1,
+        durationSeconds: scene.seconds,
+        visualDescription: path.basename(scene.shot.path),
+        overlayTextAr: scene.title,
+        overlayTextEn: '',
+      }))
+    : normaliseScenes(req);
+  let seconds = fashion
+    ? stretchScenes(fashionScenes, fashionScenes.reduce((sum, scene) => sum + scene.seconds, 0) + FASHION_END_SEC, FPS)
+    : planDurations(scenes, req.durationSeconds);
+  const endSeconds = fashion ? FASHION_END_SEC : END_CARD_SEC;
+  let total = seconds.reduce((sum, value) => sum + value, 0) + endSeconds;
 
   const remotionProps: RemotionCompositionProps = {
     compositionId: 'VerticalPromoReel9x16',
@@ -284,10 +390,99 @@ export async function buildShortVideo(req: VideoBuildRequest): Promise<VideoBuil
   }
 
   let args: string[] = [];
+  let renderer = (fashion ? 'slideshow' : 'drawn') as 'story' | 'slideshow' | 'drawn';
   const startedAt = Date.now();
+  // The voice first: a fashion reel stretches to fit it (up to 20 s); others keep their length.
+  // Fashion: the story reel (video/storyReel.ts); its captions are what she says.
+  const story: StoryPlan | undefined = fashion
+    ? planStory({
+        kit: fashion.kit,
+        product: fashion.product,
+        shots: fashion.shots,
+        promises: fashion.promises,
+        cta: req.ctaText,
+        seed: fashion.seed ?? hashSeed(`${slug}|${req.title}`),
+        copy: { hook: fashion.hook, desire: fashion.desire, voice: fashion.voice, tag: fashion.tag },
+      })
+    : undefined;
+  const spoken = cleanDisplayText(
+    req.voiceoverText ||
+      (story ? storyVoiceText(story) : '') ||
+      (Array.isArray(req.scenes) ? req.scenes : []).map((scene) => String(scene?.voiceoverAr ?? '').trim()).filter(Boolean).join('، ') ||
+      (fashion ? defaultVoiceover(fashion) : ''),
+    600
+  );
+  const voice = spoken ? await reelVoiceover(spoken) : undefined;
+  const voiceSec = voice ? wavSeconds(voice.wav) : 0;
+  const tempo = story ? voiceTempo(story, voiceSec) : 1;
+  const storySeconds = story ? timeStory(story, voiceSec / tempo) : undefined;
+  if (storySeconds) {
+    total = storySeconds.reduce((sum, value) => sum + value, 0);
+    remotionProps.durationInFrames = Math.round(total * FPS);
+    remotionProps.scenes = story!.scenes.map((scene, index) => ({
+      sceneNumber: index + 1,
+      durationSeconds: Number(storySeconds[index].toFixed(2)),
+      visualDescription: scene.kind,
+      overlayTextAr: scene.headline ?? scene.caption,
+      overlayTextEn: '',
+      voiceoverAr: scene.caption,
+    }));
+  } else if (fashion && voiceSec > 0 && voiceSec + 1.4 > total) {
+    seconds = stretchScenes(fashionScenes, voiceSec + 1.4, FPS);
+    total = seconds.reduce((sum, value) => sum + value, 0) + endSeconds;
+    remotionProps.durationInFrames = Math.round(total * FPS);
+  }
+  if (voiceSec > total) console.warn(`[video] The voice-over (${voiceSec.toFixed(1)} s) is longer than the reel; its end is cut.`);
   try {
     await renderQueue(() =>
       withRenderDir(async (dir) => {
+        const audio = await prepareAudio(dir, total, `${slug}|${req.title}`, voice?.wav);
+        if (fashion && story && storySeconds) {
+          try {
+            args = await renderStoryReel(
+              dir,
+              { kit: fashion.kit, product: fashion.product, shots: fashion.shots, promises: fashion.promises, cta: req.ctaText, seed: 0 },
+              story,
+              storySeconds,
+              outputPath,
+              { ...audio, voiceTempo: tempo },
+              STORY_TIMEOUT_MS
+            );
+            renderer = 'story';
+            return;
+          } catch (error) {
+            // The slideshow below still gives her a real video of the piece.
+            console.error('[video] Story reel failed, rendering the slideshow:', error instanceof Error ? error.message : error);
+            await fs.rm(outputPath, { force: true }).catch(() => undefined);
+            seconds = stretchScenes(fashionScenes, Math.min(MAX_REEL_SEC, total), FPS);
+            total = seconds.reduce((sum, value) => sum + value, 0) + endSeconds;
+            audio.bed = path.join(dir, 'bed.wav');
+            await fs.writeFile(audio.bed, musicBedWav(total, `${slug}|${req.title}`));
+          }
+        }
+        if (fashion) {
+          const palette = fashionPalette(fashion.kit);
+          const stills = await renderSceneStills(dir, fashionScenes, palette);
+          stills.push(await renderEndStill(dir, fashion.kit));
+          const doc = new AssDocument(WIDTH, HEIGHT);
+          drawFashionOverlay(doc, fashion, fashionScenes, seconds, CROSSFADE_SEC, total);
+          await fs.writeFile(path.join(dir, 'overlay.ass'), doc.toString(), 'utf8');
+          // The crown on the paper masthead, still while the photos move.
+          const crown = fashion.kit.assets?.logo.onLight;
+          const logo = crown
+            ? {
+                path: crown,
+                x: (WIDTH - REEL_CROWN.w) / 2,
+                y: REEL_CROWN.y,
+                w: REEL_CROWN.w,
+                h: REEL_CROWN.w / (fashion.kit.assets?.logo.aspect ?? 1),
+                until: seconds.reduce((a, b) => a + b, 0) + CROSSFADE_SEC,
+              }
+            : undefined;
+          args = buildFfmpegArgs(stills, [...seconds.map((value) => value + CROSSFADE_SEC), endSeconds], total, outputPath, audio, logo);
+          await runFfmpeg(args, { cwd: dir, timeoutMs: RENDER_TIMEOUT_MS });
+          return;
+        }
         const look = {
           brandColor: req.brandColor,
           businessHint: `${slug} ${projectName}`,
@@ -335,7 +530,7 @@ export async function buildShortVideo(req: VideoBuildRequest): Promise<VideoBuil
         drawEndCard(doc, endPalette, kit, ctaText, start, total);
         await fs.writeFile(path.join(dir, 'overlay.ass'), doc.toString(), 'utf8');
 
-        args = buildFfmpegArgs(inputs, [...seconds.map((value) => value + CROSSFADE_SEC), END_CARD_SEC], total, outputPath);
+        args = buildFfmpegArgs(inputs, [...seconds.map((value) => value + CROSSFADE_SEC), END_CARD_SEC], total, outputPath, audio);
         await runFfmpeg(args, { cwd: dir, timeoutMs: RENDER_TIMEOUT_MS });
       })
     );
@@ -357,7 +552,8 @@ export async function buildShortVideo(req: VideoBuildRequest): Promise<VideoBuil
     publicUrl,
     notes:
       `Rendered a ${total.toFixed(1)} s 1080x1920 MP4 in ${((Date.now() - startedAt) / 1000).toFixed(1)} s ` +
-      `(${photos.length > 0 ? 'supplied images' : 'drawn scenes'}, silent audio track, ${storage} storage).`,
+      `(${fashion ? `${renderer === 'story' ? 'story reel' : 'slideshow'} of real photos of ${fashion.product.slug}` : photos.length > 0 ? 'supplied images' : 'drawn scenes'}, ` +
+      `${voice ? `voice-over (${voice.model}, ${voiceSec.toFixed(1)} s) over a music bed` : 'music bed'}, ${storage} storage).`,
   });
 }
 

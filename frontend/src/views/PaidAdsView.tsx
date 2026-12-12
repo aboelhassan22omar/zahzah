@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronLeft, ListFilter, Megaphone, Search } from 'lucide-react';
-import type { AdObjective, AdStatus, PaidAdCampaign, PlatformFilter } from '../types/domain';
+import { ChevronDown, ChevronLeft, Images, ListFilter, Megaphone, Search } from 'lucide-react';
+import type { AdObjective, AdStatus, ContentPost, PaidAdCampaign, PlatformFilter } from '../types/domain';
 import { useOrbit } from '../app/OrbitContext';
 import { MediaBuyerPanel } from './ads/MediaBuyerPanel';
+import { DownloadMedia, PostVisual } from './content/PostVisual';
 import { Button, EmptyState, Field, Modal, PageHeader, Panel, Select, Textarea, type Tone } from '../ui';
 import { PLATFORM_NAME, PlatformMark } from '../ui/PlatformMark';
 import { countAr, cx, fmtDay, fmtEgp, fmtNumber } from '../lib/format';
@@ -85,6 +86,7 @@ export default function PaidAdsView() {
             {tr('Your Facebook, Instagram and TikTok ads show up here.', 'إعلاناتك على فيسبوك وإنستجرام وتيك توك هتلاقيها هنا.')}
           </EmptyState>
         </Panel>
+        <ReadyCreatives />
       </>
     );
   }
@@ -97,6 +99,8 @@ export default function PaidAdsView() {
       </div>
 
       <MediaBuyerPanel />
+
+      <ReadyCreatives />
 
       <Panel
         flush
@@ -293,5 +297,56 @@ function Notes({ c }: { c: PaidAdCampaign }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Finished pictures and videos (the posts' real renders), ready to upload as an ad as they are. */
+function ReadyCreatives() {
+  const { state, inScope, tr } = useOrbit();
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const ready = inScope(state.posts)
+    .filter((p): p is ContentPost & { assetUrl: string } => Boolean(p.assetUrl))
+    .sort((a, b) => b.scheduledFor.localeCompare(a.scheduledFor))
+    .slice(0, 12);
+  if (ready.length === 0) return null;
+  const pick = ready.find((p) => p.id === shown);
+  return (
+    <Panel
+      flush
+      title={tr('Pictures and videos for ads', 'صور وفيديوهات جاهزة للإعلان')}
+      actions={
+        <Button variant="ghost" icon={Images} aria-expanded={open} onClick={() => setOpen(!open)} className="-my-2 -me-2">
+          {open ? tr('Hide', 'اخفيها') : tr(`Show (${ready.length})`, `وريني (${ready.length})`)}
+        </Button>
+      }
+    >
+      {open && (
+        <div className="space-y-4 px-4 pb-5 sm:px-5">
+          <p className="text-ink-2">{tr('Download one and use it in your ad as it is.', 'نزّل اللي يعجبك واستخدمه في الإعلان زي ما هو.')}</p>
+          <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+            {ready.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  onClick={() => setShown(p.id === shown ? null : p.id)}
+                  aria-pressed={p.id === shown}
+                  aria-label={p.visualHeadline || p.title}
+                  className={cx('block w-full overflow-hidden rounded-xl transition-transform active:scale-[0.97]', p.id === shown && 'ring-2 ring-accent')}
+                >
+                  <PostVisual post={p} thumb className="h-auto! w-full! aspect-[4/5]! rounded-xl!" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {pick && (
+            <div className="flex flex-col items-center gap-3 pt-2">
+              <PostVisual post={pick} className={cx('rounded-control', pick.mediaType === 'short_video' ? 'max-w-56' : 'max-w-72')} />
+              <DownloadMedia post={pick} />
+            </div>
+          )}
+        </div>
+      )}
+    </Panel>
   );
 }

@@ -158,6 +158,10 @@ export class ApiRepository implements GrowthRepository {
     return this.requestState('PATCH', `/api/projects/${seg(projectId)}/channels`, patch);
   }
 
+  syncStore(projectId: string): Promise<DemoStoreState> {
+    return this.requestState('POST', `/api/projects/${seg(projectId)}/store/sync`);
+  }
+
   updateCampaignNotes(campaignId: string, notes: string): Promise<DemoStoreState> {
     return this.requestState('PATCH', `/api/paid-campaigns/${seg(campaignId)}`, { performanceNotes: notes });
   }
@@ -205,6 +209,10 @@ export class ApiRepository implements GrowthRepository {
 
   removeCompetitor(id: string): Promise<DemoStoreState> {
     return this.requestState('DELETE', `/api/competitors/${seg(id)}`);
+  }
+
+  runCompetitorRadar(projectId: string): Promise<DemoStoreState> {
+    return this.requestState('POST', `/api/projects/${seg(projectId)}/competitor-radar/run`, {});
   }
 
   generateWeeklyReport(projectId: string): Promise<DemoStoreState> {
@@ -342,6 +350,8 @@ export class ApiRepository implements GrowthRepository {
       buyerActions: response.buyerActions ?? [],
       library: response.library ?? [],
       rollingBufferDaysReady: response.rollingBufferDaysReady ?? {},
+      storeOrders: response.storeOrders ?? [],
+      competitorRadar: response.competitorRadar ?? [],
     };
     this.rememberLocale(response.owner.preferredLocale);
     return this.toState(this.snapshot);

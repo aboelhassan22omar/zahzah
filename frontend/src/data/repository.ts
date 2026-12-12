@@ -108,6 +108,8 @@ export interface GrowthRepository {
   /** Selects the new project. */
   addProject(input: NewProjectInput): Promise<DemoStoreState>;
   updateProjectChannels(projectId: string, patch: Partial<ProjectChannelsPatch>): Promise<DemoStoreState>;
+  /** Reads the project's online store again (products, prices, shipping). */
+  syncStore(projectId: string): Promise<DemoStoreState>;
   updateCampaignNotes(campaignId: string, notes: string): Promise<DemoStoreState>;
   updateLeadStatus(leadId: string, status: LeadStatus): Promise<DemoStoreState>;
   addSimulatedLead(lead: NewLeadInput): Promise<DemoStoreState>;
@@ -121,6 +123,8 @@ export interface GrowthRepository {
   markAllNotificationsRead(): Promise<DemoStoreState>;
   addCompetitor(input: NewCompetitorInput): Promise<DemoStoreState>;
   removeCompetitor(id: string): Promise<DemoStoreState>;
+  /** Searches the internet for the project's competitors and their best posts now (Gemini + Google Search). */
+  runCompetitorRadar(projectId: string): Promise<DemoStoreState>;
   generateWeeklyReport(projectId: string): Promise<DemoStoreState>;
   /** Media buyer on/off/auto and the monthly ad budget of one project. */
   setMediaBuyer(projectId: string, patch: MediaBuyerPatch): Promise<DemoStoreState>;

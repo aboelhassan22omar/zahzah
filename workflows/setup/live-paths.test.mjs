@@ -6,8 +6,8 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const load = (file) => JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
-const files = ['01-daily-content-autopost.json', '02-social-and-ads-metrics-sync.json', '03-whatsapp-24-7-autoresponder.json', '04-comment-to-dm-and-weekly-digest.json', '05-media-buyer.json'];
-const [content, metrics, whatsapp, digest, buyer] = files.map(load);
+const files = ['01-daily-content-autopost.json', '02-social-and-ads-metrics-sync.json', '03-whatsapp-24-7-autoresponder.json', '04-comment-to-dm-and-weekly-digest.json', '05-media-buyer.json', '06-messenger-instagram-dm.json'];
+const [content, metrics, whatsapp, digest, buyer, messenger] = files.map(load);
 const LIVE = { DEMO_MODE: 'false', META_SYSTEM_USER_TOKEN: 'sys', WHATSAPP_ACCESS_TOKEN: 'wa', WHATSAPP_PHONE_NUMBER_ID: '555', SERVICES_BASE_URL: 'http://backend:4000', SERVICE_TOKEN: 'svc' };
 const TIKTOK_CONNECTED = { accessToken: 'tt', source: 'stored', username: 'pocketpager.eg', expiresAt: null };
 const TOKEN_PATH = '/api/integrations/tiktok/token';
@@ -129,12 +129,44 @@ const tests = {
     assert.equal(today('one').views, 100); assert.equal(today('two').views, 200); assert.equal(today('one').spend_egp, 0); assert.equal(today('two').spend_egp, 10.5);
     assert.equal(today('two').whatsapp_clicks, 2); assert.equal(out[0].campaigns.length, 1); assert.match(out[0].warnings.join(), /1 campaign/);
   },
-  async 'WhatsApp: reply, then a real alert to the project phone'() {
+  async 'WhatsApp: reply, then the owner alert through the backend (free text, no template)'() {
     const draft = { project_id: 'a', project_name: 'PP', from: '201111', phone_number_id: '555', text: '3', reply_text: 'تمام', needs_human: true, escalation_phone: '+20 100', deal_alert_phone: '+20200', problem: null };
-    const { out, calls } = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [draft] }, answer: () => ({ messages: [{ id: 'w' }] }) });
-    assert.deepEqual(calls.map((c) => c.body.to), ['201111', '20100']); assert.ok(calls.every((c) => c.url.endsWith('/555/messages'))); assert.equal(out[0].alert_sent, true);
+    const env = { ...LIVE, WHATSAPP_ALERT_TEMPLATE: 'paid_template' };
+    const { out, calls } = await run(whatsapp, 'Send Reply And Alert', { env, nodes: { 'Draft Reply': [draft] }, answer: (r) => (r.url.endsWith('/api/owner-alerts') ? { sent: true, pending: false } : { messages: [{ id: 'w' }] }) });
+    assert.equal(calls.length, 2); assert.ok(calls[0].url.endsWith('/555/messages')); assert.equal(calls[0].body.to, '201111');
+    assert.equal(calls[1].url, 'http://backend:4000/api/owner-alerts'); assert.equal(calls[1].headers['X-Service-Token'], 'svc');
+    assert.deepEqual([calls[1].body.phone, calls[1].body.kind, calls[1].body.projectId], ['20100', 'needs_human', 'a']); assert.match(calls[1].body.text, /^زهزه: /);
+    assert.ok(!calls.some((c) => c.body?.type === 'template'), 'never a paid template'); assert.equal(out[0].alert_sent, true);
     const again = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [{ ...draft, recently_flagged_human: true }] }, answer: () => ({}) });
     assert.equal(again.calls.length, 1);
+    // The owner did not write in 24 hours: the backend keeps the alert, and that is not a problem.
+    const kept = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [draft] }, answer: (r) => (r.url.endsWith('/api/owner-alerts') ? { sent: false, pending: true } : { messages: [{ id: 'w' }] }) });
+    assert.deepEqual([kept.out[0].alert_sent, kept.out[0].alert_pending, kept.out[0].problem], [false, true, null]);
+  },
+  async 'WhatsApp: the owner writing from his alert number gets his waiting alerts, never the sales flow'() {
+    const ctx = { project_id: 'a', slug: 'dar-al-amira', project_name: 'DA', from: '201012345678', message_type: 'text', text: 'صباح الخير', phone_number_id: '', is_owner: true };
+    const draft = await run(whatsapp, 'Draft Reply', { nodes: { 'Find Project': [ctx] }, input: [{ lead_id: null }], answer: () => ({ replyText: 'أهلاً 👋 فاتك تنبيهين', isOwner: true, ownerAlertsDelivered: 2, needsHuman: false }) });
+    assert.equal(draft.calls[0].body.channel, 'whatsapp'); assert.equal(draft.calls[0].body.fromPhone, '+201012345678');
+    assert.deepEqual([draft.out[0].is_owner, draft.out[0].owner_alerts_delivered, draft.out[0].needs_human], [true, 2, false]);
+    // A sticker from the owner still reaches the backend.
+    const sticker = await run(whatsapp, 'Draft Reply', { nodes: { 'Find Project': [{ ...ctx, text: '', message_type: 'sticker' }] }, input: [{ lead_id: null }], answer: () => ({ replyText: 'أهلاً', isOwner: true }) });
+    assert.equal(sticker.calls[0].body.messageText, '[sticker]');
+    const sent = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [{ ...draft.out[0], reply_text: 'أهلاً', needs_human: true }] }, answer: () => ({ messages: [{ id: 'w' }] }) });
+    assert.equal(sent.calls.length, 1); assert.equal(sent.calls[0].body.to, '201012345678'); assert.equal(sent.out[0].alert_kind, null);
+    const find = whatsapp.nodes.find((n) => n.name === 'Find Project');
+    assert.match(find.parameters.query, /AS is_owner/); assert.match(find.parameters.options.queryReplacement, /OWNER_PHONE/);
+    assert.ok(!/LIMIT 1\n\) p ON TRUE;,/.test(find.parameters.query), 'the project query is one statement');
+    const saveIn = whatsapp.nodes.find((n) => n.name === 'Save Incoming Message');
+    assert.match(saveIn.parameters.query, /NOT \$6::boolean/); assert.match(saveIn.parameters.options.queryReplacement, /is_owner/);
+  },
+  async 'Friday report: through the backend, kept for the owner when he did not write in 24 hours'() {
+    const report = { project_id: 'a', slug: 'pp', project_name: 'PP', phone: '201012345678', report_id: '7b0c6d1e-1111-4222-8333-944455556666', can_send: true, text: '📊 تقرير', voice_script: 'x' };
+    const sent = await run(digest, 'Send Digest Text', { input: [report], answer: () => ({ sent: true, pending: false }) });
+    assert.equal(sent.calls[0].url, 'http://backend:4000/api/owner-alerts'); assert.deepEqual([sent.calls[0].body.kind, sent.calls[0].body.refId], ['weekly_digest', report.report_id]);
+    assert.equal(sent.out[0].text_sent, true);
+    const kept = await run(digest, 'Send Digest Text', { input: [report], answer: () => ({ sent: false, pending: true, windowOpen: false }) });
+    assert.deepEqual([kept.out[0].text_sent, kept.out[0].text_pending, kept.out[0].error], [false, true, null]);
+    assert.ok(!JSON.stringify(digest).includes('WHATSAPP_ALERT_TEMPLATE'), 'no paid template in the workflow');
   },
   async 'WhatsApp: product photos from the library follow the text'() {
     const photos = [{ url: 'https://zahzah.aurexis.cc/media/lib-1.jpg', caption: 'خمار شيفون' }, { url: 'https://zahzah.aurexis.cc/media/lib-2.jpg', caption: '' }];
@@ -155,6 +187,52 @@ const tests = {
     assert.equal((await read(sign(long), { entry: [{ changes: [{ value: { statuses: [{ id: 'm', status: 'read' }] } }] }] }, long)).out.length, 0);
     assert.equal((await run(whatsapp, 'Read Messages', { env: LIVE, input: [{ headers: {}, body: { from: '1', text: 'x' } }] })).out.length, 0, 'short test form is demo only');
   },
+  async 'WhatsApp: a 01… owner phone, the store order in the alert, a polite answer to photos and voice notes'() {
+    const draft = { project_id: 'a', project_name: 'DA', name_ar: 'دار الأميرة', from: '201111', phone_number_id: '555', text: 'تمام أكدي', reply_text: 'تمام', deal_ready: true, reply_summary: '2 × الطقم الماليزي (كحلي)', deal_alert_phone: '٠١٠١٢٣٤٥٦٧٨', problem: null };
+    const { out, calls } = await run(whatsapp, 'Send Reply And Alert', { nodes: { 'Draft Reply': [draft] }, answer: (r) => (r.url.endsWith('/api/owner-alerts') ? { sent: true } : { messages: [{ id: 'w' }] }) });
+    assert.deepEqual([calls[0].body.to, calls[1].body.phone, calls[1].body.kind], ['201111', '201012345678', 'deal_ready']); assert.equal(out[0].alert_sent, true);
+    assert.match(calls[1].body.text, /^زهزه: /); assert.match(calls[1].body.text, /الطقم الماليزي/); assert.ok(!/ORBIT/.test(calls[1].body.text));
+    const ctx = (message_type) => ({ project_id: 'a', slug: 'dar-al-amira', project_name: 'DA', store_url: 'https://al-amira.aurexis.cc', from: '201111', message_type, text: '', phone_number_id: '' });
+    const photo = await run(whatsapp, 'Draft Reply', { nodes: { 'Find Project': [ctx('image')] }, input: [{ lead_id: 'l' }] });
+    assert.equal(photo.out[0].needs_human, false); assert.match(photo.out[0].reply_text, /اكتبيلي/); assert.equal(photo.calls.length, 0);
+    const voice = await run(whatsapp, 'Draft Reply', { nodes: { 'Find Project': [ctx('audio')] }, input: [{ lead_id: 'l' }] });
+    assert.equal(voice.out[0].needs_human, true); assert.match(voice.out[0].reply_text, /الفويس/);
+    const text = await run(whatsapp, 'Draft Reply', { nodes: { 'Find Project': [{ ...ctx('text'), text: 'بكام الخمار؟' }] }, input: [{ lead_id: 'l' }], answer: () => ({ replyText: 'ok' }) });
+    assert.equal(text.calls[0].body.storeUrl, 'https://al-amira.aurexis.cc');
+  },
+  async 'Messenger and Instagram: signed messages only, echoes dropped, one item per customer message'() {
+    const body = { object: 'page', entry: [{ id: '100200', messaging: [
+      { sender: { id: '42' }, recipient: { id: '100200' }, timestamp: 1, message: { mid: 'm1', text: 'بكام الطقم؟' } },
+      { sender: { id: '100200' }, recipient: { id: '42' }, timestamp: 2, message: { mid: 'm2', text: 'رد', is_echo: true } },
+      { sender: { id: '42' }, recipient: { id: '100200' }, timestamp: 3, read: { watermark: 1 } },
+      { sender: { id: '43' }, recipient: { id: '100200' }, timestamp: 4, message: { mid: 'm3', attachments: [{ type: 'audio', payload: {} }] } },
+    ] }] };
+    const raw = JSON.stringify(body), env = { ...LIVE, META_APP_SECRET: 'secret' };
+    const sign = (text) => `sha256=${createHmac('sha256', 'secret').update(text).digest('hex')}`;
+    const read = (signature, payload = body, text = raw) => run(messenger, 'Read Messages', { env, raw: text, input: [{ headers: { 'x-hub-signature-256': signature }, body: payload }] });
+    const { out } = await read(sign(raw));
+    assert.deepEqual(out.map((m) => [m.channel, m.account_id, m.from, m.message_type, m.text]), [['messenger', '100200', '42', 'text', 'بكام الطقم؟'], ['messenger', '100200', '43', 'audio', '']]);
+    assert.equal((await read(sign('other'))).out.length, 0);
+    const ig = { object: 'instagram', entry: [{ id: '7654321', messaging: [{ sender: { id: '99' }, recipient: { id: '7654321' }, timestamp: 1, message: { mid: 'i1', text: 'السلام عليكم' } }] }] };
+    assert.deepEqual((await read(sign(JSON.stringify(ig)), ig, JSON.stringify(ig))).out.map((m) => [m.channel, m.account_id, m.from]), [['instagram', '7654321', '99']]);
+  },
+  async 'Messenger and Instagram: the same seller answers, through the Page, and the owner is alerted on WhatsApp'() {
+    const ctx = { project_id: 'a', slug: 'dar-al-amira', project_name: 'DA', channel: 'messenger', account_id: '100200', from: '42', message_type: 'text', text: 'عايزة الطقم المثلث', store_url: 'https://al-amira.aurexis.cc' };
+    const draft = await run(messenger, 'Draft Reply', { nodes: { 'Find Project': [ctx] }, input: [{ lead_id: 'l' }], answer: () => ({ replyText: 'تمام 🌸', dealReady: false }) });
+    assert.equal(draft.calls[0].url, 'http://backend:4000/api/whatsapp/reply'); assert.equal(draft.calls[0].body.fromPhone, 'messenger:42'); assert.equal(draft.calls[0].body.channel, 'messenger');
+    assert.ok(!draft.calls.some((c) => c.url.includes('graph.facebook.com')));
+    for (const [channel, page] of [['messenger', '100200'], ['instagram', '900900']]) {
+      const row = { ...ctx, channel, account_id: channel === 'instagram' ? '7654321' : '100200', reply_text: 'تمام 🌸', needs_human: true, human_reason: 'سألت على طلب', escalation_phone: '01012345678', photos: [{ url: 'https://al-amira.aurexis.cc/products/x/1.webp' }], problem: null };
+      const { out, calls } = await run(messenger, 'Send Reply And Alert', { nodes: { 'Draft Reply': [row] }, answer: (r) => (r.url.endsWith('/me/accounts')
+        ? { data: [{ id: '900900', access_token: 'page', instagram_business_account: { id: '7654321' } }] } : r.url.endsWith('/api/owner-alerts') ? { sent: true } : r.method === 'GET' ? { access_token: 'page' } : { message_id: 'x' }) });
+      const dms = calls.filter((c) => c.url.endsWith(`/${page}/messages`));
+      assert.deepEqual(dms.map((c) => [c.headers.Authorization, c.body.recipient.id]), [['Bearer page', '42'], ['Bearer page', '42']]);
+      assert.equal(dms[0].body.message.text, 'تمام 🌸'); assert.equal(dms[1].body.message.attachment.payload.url, row.photos[0].url);
+      const alert = calls.at(-1);
+      assert.equal(alert.url, 'http://backend:4000/api/owner-alerts'); assert.equal(alert.body.phone, '201012345678'); assert.match(alert.body.text, /^زهزه: /);
+      assert.equal(out[0].sent, true); assert.equal(out[0].alert_sent, true); assert.equal(out[0].problem, null);
+    }
+  },
   async 'Comments: own comments are ignored, right endpoints per platform, price always public'() {
     const read = (object, field, value) => run(digest, 'Read Comments', { input: [{ headers: {}, body: { object, entry: [{ id: '100200', changes: [{ field, value }] }] } }] });
     const fb = { item: 'comment', verb: 'add', comment_id: 'c1', message: 'بكام؟', from: { id: '5', name: 'Ali' } };
@@ -162,13 +240,23 @@ const tests = {
     assert.equal((await read('page', 'feed', { ...fb, from: { id: '100200' } })).out.length, 0);
     assert.equal((await read('page', 'feed', { ...fb, verb: 'edited' })).out.length, 0);
     assert.equal((await read('instagram', 'comments', { id: 'i1', text: 'بكام', from: { id: '100200' } })).out.length, 0);
-    for (const [platform, edge] of [['facebook', 'c1/comments'], ['instagram', 'c1/replies']]) {
+    // Instagram private replies go out from the linked Facebook Page (900900), with its token.
+    for (const [platform, edge, sender] of [['facebook', 'c1/comments', '100200'], ['instagram', 'c1/replies', '900900']]) {
       const { out, calls } = await run(digest, 'Answer Comments', {
         input: [{ project_id: 'a', project_name: 'PP', slug: 'pp', platform, account_id: '100200', comment_id: 'c1', comment_text: 'بكام', public_price_summary: 'الباقة 1,200 ج.م' }],
-        answer: (r) => (r.url.includes('comment-reply') ? { isPriceOrInfoInquiry: true, publicCommentReply: 'بعتنالك على الخاص', dmFollowUp: 'أهلاً' } : { id: 'x', access_token: 'page' }) });
-      assert.equal(out[0].outcome, 'answered'); assert.match(out[0].public_reply, /1,200/);
-      assert.ok(calls.some((c) => c.url.endsWith(edge))); assert.deepEqual(calls.at(-1).body.recipient, { comment_id: 'c1' }); assert.ok(calls.at(-1).url.endsWith('/100200/messages'));
+        answer: (r) => (r.url.includes('comment-reply') ? { isPriceOrInfoInquiry: true, publicCommentReply: 'بعتنالك على الخاص', dmFollowUp: 'أهلاً' }
+          : r.url.endsWith('/me/accounts') ? { data: [{ id: '777', access_token: 'other' }, { id: '900900', access_token: 'page', instagram_business_account: { id: '100200' } }] }
+          : { id: 'x', access_token: 'page' }) });
+      assert.equal(out[0].outcome, 'answered'); assert.match(out[0].public_reply, /1,200/); assert.equal(out[0].problem, null);
+      assert.ok(calls.some((c) => c.url.endsWith(edge))); assert.deepEqual(calls.at(-1).body.recipient, { comment_id: 'c1' }); assert.ok(calls.at(-1).url.endsWith(`/${sender}/messages`));
+      assert.equal(calls.at(-1).headers.Authorization, 'Bearer page');
     }
+    // A store without a written price: the backend's reply (with the store prices) goes out as it is.
+    const store = await run(digest, 'Answer Comments', {
+      input: [{ project_id: 'a', project_name: 'DA', slug: 'dar-al-amira', platform: 'facebook', account_id: '100200', comment_id: 'c2', comment_text: 'بكام', public_price_summary: null, store_url: 'https://al-amira.aurexis.cc' }],
+      answer: (r) => (r.url.includes('comment-reply') ? { isPriceOrInfoInquiry: true, includesPublicPrice: true, publicCommentReply: 'الأسعار من 270 لـ550 جنيه', dmFollowUp: 'أهلاً' } : { id: 'x', access_token: 'page' }) });
+    assert.equal(store.out[0].outcome, 'answered'); assert.equal(store.out[0].public_reply, 'الأسعار من 270 لـ550 جنيه');
+    assert.equal(store.calls[0].body.storeUrl, 'https://al-amira.aurexis.cc');
   },
   async 'Media buyer: demo mode sends nothing to Meta'() {
     const { out, calls } = await run(buyer, 'Plan And Apply', { answer: (r) => (r.url.endsWith('/run') ? { createdActionIds: ['x'] } : { demoMode: true, actions: [{ id: 'a1', kind: 'pause', external_campaign_id: '1234567', platform: 'facebook' }] }) });

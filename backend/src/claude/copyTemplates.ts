@@ -1,5 +1,7 @@
 import type { CopyGenerationRequest, CopyRegenerationRequest, VideoScriptScene } from '../types/index.js';
 import { usablePriceSummary } from './pricing.js';
+import { isModestFashion } from '../media/brandKit.js';
+import { colourCountLabel, priceLabel, type ProductCopyFacts } from '../media/productSource.js';
 
 /**
  * Copy used without an AI provider. No prices, discounts or statistics in here: the price is
@@ -201,12 +203,12 @@ function generalAngles({ en, ar, industry }: Names): Angle[] {
     {
       title: `${ar} بيشتغل إزاي`,
       headlineAr: 'تلات خطوات وخلاص',
-      captionAr: `تكلمنا، نفهم محتاج إيه، ونقولك الخطوة الجاية. كده بنشتغل في ${ar}: من غير لف ولا دوران.`,
+      captionAr: `تبعتلنا على واتساب، نفهم محتاج إيه، ونقولك الخطوة الجاية. كده بنشتغل في ${ar}: من غير لف ولا دوران.`,
       captionEn: `You message us, we learn what you need, and we tell you the next step. That is how ${en} works.`,
       hashtags: [tag, '#خطوات', '#مصر', '#مشاريع_صغيرة'],
       imagePrompt: `Hands at work in a ${industry} business, tidy workspace, crisp daylight, editorial photography`,
       beats: [
-        ['تكلمنا', 'You message us'],
+        ['ابعتلنا على واتساب', 'You message us'],
         ['نفهم محتاج إيه', 'We learn what you need'],
         ['ونقولك الخطوة الجاية', 'We tell you the next step'],
       ],
@@ -215,21 +217,126 @@ function generalAngles({ en, ar, industry }: Names): Angle[] {
   ];
 }
 
+/** The piece a fashion post is about; templates only state what is in it. */
+function pieceName(product: ProductCopyFacts | undefined): string {
+  return product?.nameAr.replace(/[()]/g, '').replace(/\s+/g, ' ').trim() || 'القطعة';
+}
+
+/**
+ * Hijab, niqab and modest wear (owner, 2026-12-11): women addressed in the feminine, WhatsApp the
+ * only way to order, and only real facts of the piece (name, colours, material, price).
+ */
+function fashionAngles({ en, ar }: Names, product: ProductCopyFacts | undefined): Angle[] {
+  const piece = pieceName(product);
+  const material = product?.material ?? product?.fabric;
+  const colours = product && product.colourCount > 1 ? `متوفر بـ${colourCountLabel(product.colourCount)}` : '';
+  const someColours = product?.colours.slice(0, 4).join(' و') ?? '';
+  const tag = `#${ar.trim().replace(/[^\p{L}\p{N}]+/gu, '_')}`;
+  const materialLine = material ? `${material}.` : '';
+  return [
+    {
+      title: `${piece} من ${ar}`,
+      headlineAr: piece,
+      captionAr: [`${piece} من ${ar}. ${materialLine}`.trim(), colours && `${colours}${someColours ? `، منهم ${someColours}` : ''}.`, 'ابعتيلنا على واتساب وإحنا نساعدك تختاري اللون اللي يليق عليكي.'].filter(Boolean).join('\n'),
+      captionEn: `${en}: ${product?.nameAr ?? 'our new piece'}. Message us on WhatsApp to choose your colour.`,
+      hashtags: [tag, '#حجاب', '#خمار', '#محجبات_مصر'],
+      imagePrompt: 'Real studio photo of the product from the catalogue (no generated garment).',
+      beats: [
+        [piece, piece],
+        [material || 'خامة مريحة طول اليوم', material || 'Comfortable all day'],
+        [colours || 'اختاري لونك', colours || 'Choose your colour'],
+      ],
+      shots: ['The piece, front view.', 'A second colour.', 'Close look at the fabric.'],
+    },
+    {
+      title: `ألوان ${piece}`,
+      headlineAr: colours || `ألوان ${piece}`,
+      captionAr: [`محتارة في اللون؟ ${piece} ${colours || 'بألوان هادية'}.`, someColours && `من ألوانه: ${someColours}.`, 'ابعتيلنا لون لبسك على واتساب ونرشحلك اللي يمشي معاه.'].filter(Boolean).join('\n'),
+      captionEn: `Not sure which colour? ${product?.nameAr ?? 'This piece'} comes in ${product?.colourCount ?? 'several'} colours. Send us your outfit colour on WhatsApp.`,
+      hashtags: [tag, '#ألوان', '#طرح', '#ستايل_محجبات'],
+      imagePrompt: 'Grid of the real catalogue photos of the piece in its colours.',
+      beats: [
+        ['محتارة في اللون؟', 'Which colour?'],
+        [colours || `ألوان ${piece}`, colours || 'Many colours'],
+        ['ابعتيلنا لون لبسك ونرشحلك', 'Send us your outfit colour'],
+      ],
+      shots: ['First colour.', 'Second colour.', 'Third colour.'],
+    },
+    {
+      title: `${piece} لكل يوم`,
+      headlineAr: 'أناقة هادية لكل مشوار',
+      captionAr: [`للشغل والجامعة والخروج: ${piece} بيتلبس بسهولة ويفضل مظبوط طول اليوم.`, material && `الخامة: ${material}.`, 'اطلبي على واتساب، وإحنا معاكي لحد ما يوصلك.'].filter(Boolean).join('\n'),
+      captionEn: `For work, university and going out: ${product?.nameAr ?? 'this piece'}. Order on WhatsApp.`,
+      hashtags: [tag, '#لبس_محتشم', '#حجاب_عملي', '#محجبات'],
+      imagePrompt: 'Real catalogue photo of the piece, front and back.',
+      beats: [
+        ['أناقة هادية لكل مشوار', 'Quiet elegance for every day'],
+        [piece, piece],
+        [material || 'سهل في اللبس', material || 'Easy to wear'],
+      ],
+      shots: ['The piece, front.', 'The back view.', 'A detail.'],
+    },
+  ];
+}
+
+/**
+ * Openings for Egyptian modest-fashion reels and posts (owner, 2026-12-12): the first two seconds stop
+ * the thumb with a question she recognises, a "wait", a daily dilemma or a short list; the second line
+ * names the desire. No claims about the piece in here: the facts come from the product only.
+ */
+export interface FashionHook {
+  /** Small pill above the headline. */
+  tag: string;
+  /** The first line on screen (and the first spoken words). */
+  hook: string;
+  /** What she wants, the second scene. */
+  desire: string;
+  /** Floating badges of the second scene, 1 or 2 words each. */
+  chips: readonly string[];
+  /** The pattern, for the AI writer and the reports. */
+  format: string;
+  /** Only for these categories (catalogue category words); empty = any piece. */
+  for?: RegExp;
+}
+
+export const FASHION_HOOKS: readonly FashionHook[] = [
+  { tag: 'لكل بنت بتحب الستر الشيك', hook: 'دوّرتي كتير على طلّة هادية؟', desire: 'ستر كامل.. وشياكة من غير مبالغة', chips: ['ستر', 'أناقة', 'ألوان هادية'], format: 'a question about a search she knows' },
+  { tag: 'قبل ما تختاري خمارك الجاي', hook: 'استني.. شوفي ده الأول', desire: 'ألوان هادية تمشي مع كل لبسك', chips: ['ألوان هادية', 'ستر', 'شياكة'], format: 'pattern interrupt: wait, look at this first' },
+  { tag: 'سؤال كل صبح', hook: 'ألبس إيه النهارده وأبقى مستورة وشيك؟', desire: 'طقم واحد يحلّ الحيرة دي', chips: ['ستر', 'شياكة', 'احتشام'], format: 'the daily dilemma, answered by the piece' },
+  { tag: 'من دار الأميرة', hook: 'طلّة ملكية.. بهدوء', desire: 'اختاري لونك وإحنا نوصّلهولك', chips: ['ملكية', 'هادية', 'محتشمة'], format: 'bold promise of a look, then an easy next step' },
+  { tag: 'لونك الهادي', hook: 'لو بتحبي الألوان الهادية.. ده ليكي', desire: 'ألوان هادية مختارة بعناية', chips: ['بيج', 'بني', 'أسود'], format: 'calls out who it is for' },
+  { tag: '3 حاجات', hook: '3 حاجات بتفرق في أي خمار', desire: 'الستر.. الخامة.. واللون', chips: ['الستر', 'الخامة', 'اللون'], format: 'a short numbered list', for: /خمار|طقم/ },
+  { tag: 'للمنتقبة', hook: 'نقابك يستاهل يبقى شيك', desire: 'ستر كامل وطلّة مرتبة', chips: ['ستر', 'شياكة', 'احتشام'], format: 'speaks to one kind of customer', for: /نقاب|نينجا/ },
+  { tag: 'للمشاوير والشغل', hook: 'طلّتك الهادية في كل مشوار', desire: 'من الصبح لآخر اليوم وإنتي مرتاحة في لبسك', chips: ['الشغل', 'الجامعة', 'الخروج'], format: 'one piece for every place she goes' },
+];
+
+/** The hook of a post: seeded (same post, same hook), skipping hooks made for other kinds of piece. */
+export function fashionHook(seed: number, pieceText = ''): FashionHook {
+  const usable = FASHION_HOOKS.filter((h) => !h.for || h.for.test(pieceText));
+  return usable[Math.abs(seed) % usable.length];
+}
+
+/** The hook patterns described for the AI writer (it writes fresh words in the same shape). */
+export const HOOK_FORMULAS = FASHION_HOOKS.map((h) => `${h.format}: «${h.hook}» then «${h.desire}»`);
+
 const rotation = new Map<string, number>();
 
 /** Next template for the project, never the one whose title is being replaced. */
 export function draftFromTemplate(
-  req: CopyGenerationRequest | CopyRegenerationRequest,
+  req: (CopyGenerationRequest | CopyRegenerationRequest) & { product?: ProductCopyFacts },
   replacedTitle?: string
 ): CopyDraft {
   const slug = (req.projectSlug || 'pocket-pager').toLowerCase();
   const business = `${slug} ${req.projectName ?? ''} ${req.industry ?? ''}`.toLowerCase();
   const isPager = /pager/.test(business);
   const isCoffee = !isPager && /coffee|roast/.test(business);
+  const isFashion = !isPager && !isCoffee && isModestFashion(`${business} ${req.projectNameAr ?? ''}`);
   const en = req.projectName?.trim() || (isPager ? 'Pocket Pager' : isCoffee ? 'Nile Roast Coffee' : 'our team');
   const ar = req.projectNameAr?.trim() || (en === 'Pocket Pager' ? 'بوكيت بيجر' : en);
   const names: Names = { en, ar, industry: req.industry?.trim() || 'local service' };
-  const angles = isPager ? pagerAngles(names) : isCoffee ? coffeeAngles(names) : generalAngles(names);
+  const angles = isPager ? pagerAngles(names) : isCoffee ? coffeeAngles(names) : isFashion ? fashionAngles(names, req.product) : generalAngles(names);
+  // A piece's own catalogue price may be quoted next to (never instead of) the project price.
+  const piecePrice = isFashion ? priceLabel(req.product?.priceEgp) : undefined;
 
   // Rotating instead of hashing: several posts generated in a row must not repeat.
   let position = rotation.get(slug) ?? Math.floor(Math.random() * angles.length);
@@ -245,18 +352,31 @@ export function draftFromTemplate(
     ? ['احجز ديمو على واتساب', 'Book a demo on WhatsApp']
     : isCoffee
       ? ['اطلب على واتساب', 'Order on WhatsApp']
-      : ['راسلنا على واتساب', 'Message us on WhatsApp'];
-  const lines: Line[] = [...angle.beats, close];
+      : isFashion
+        ? ['اطلبي على واتساب', 'Order on WhatsApp']
+        : ['راسلنا على واتساب', 'Message us on WhatsApp'];
+  // Fashion: the reel opens on a hook from the library, then her desire, then the piece's facts.
+  const opener = isFashion ? fashionHook(position, `${req.product?.nameAr ?? ''} ${req.product?.category ?? ''}`) : undefined;
+  const lines: Line[] = opener
+    ? [[opener.hook, opener.hook], [opener.desire, opener.desire], angle.beats[1], angle.beats[2], close]
+    : [...angle.beats, close];
   const season = req.upcomingSeason;
   // Directions for whoever films it; never shown on screen.
   const hook = req.autoLearnedBestHook?.trim();
   const opening = hook ? `${angle.shots[0]} Opening that worked before: ${hook}` : angle.shots[0];
-  const shots = [opening, angle.shots[1], angle.shots[2], 'Closing card with the WhatsApp call to action.'];
+  const shots = opener
+    ? [`Hook: ${opener.format}.`, 'Her desire, the piece close up.', angle.shots[1], angle.shots[2], 'Closing card with the WhatsApp call to action.']
+    : [opening, angle.shots[1], angle.shots[2], 'Closing card with the WhatsApp call to action.'];
 
   return {
     title: angle.title,
-    headlineAr: angle.headlineAr,
-    captionAr: [angle.captionAr, season && `جاهزين معاك في ${season.nameAr}.`, price && `السعر: ${price}`]
+    headlineAr: opener && !/متوفر/.test(angle.headlineAr) ? opener.hook : angle.headlineAr,
+    captionAr: [
+      angle.captionAr,
+      season && (isFashion ? `جاهزين معاكي في ${season.nameAr}.` : `جاهزين معاك في ${season.nameAr}.`),
+      piecePrice && `سعر ${pieceName(req.product)}: ${piecePrice.replace('بـ', '')}`,
+      price && `السعر: ${price}`,
+    ]
       .filter(Boolean)
       .join('\n\n'),
     captionEn: season ? `${angle.captionEn} Ready for ${season.nameEn} with you.` : angle.captionEn,
@@ -266,7 +386,7 @@ export function draftFromTemplate(
     imagePrompt: angle.imagePrompt,
     videoScriptScenes: lines.map(([arabic, english], index) => ({
       sceneNumber: index + 1,
-      durationSeconds: index === 1 ? 4 : 3,
+      durationSeconds: opener ? 3 : index === 1 ? 4 : 3,
       visualDescription: shots[index],
       overlayTextAr: arabic,
       overlayTextEn: english,

@@ -1,0 +1,37 @@
+{
+  "slug": "dar-al-amira",
+  "nameAr": "دار الأميرة",
+  "tagline": "للحجاب والنقاب",
+  "motto": "أناقتك.. احتشامك.. سر جمالك",
+  "vertical": "modest-fashion",
+  "audience": "women",
+  "palette": {
+    "paper": "#faf7f2",
+    "paper2": "#f3ece3",
+    "ink": "#1f0a1b",
+    "ink2": "#5d4657",
+    "plum": "#4c0640",
+    "velvet": "#1c0418",
+    "gold": "#9c6f22",
+    "goldSoft": "#e7c48a"
+  },
+  "faces": { "display": "amiri", "script": "ruqaa" },
+  "logo": {
+    "onDark": "logo/crown-gold.png",
+    "onLight": "logo/crown-ink.png",
+    "aspect": 1.28
+  },
+  "store": {
+    "origin": "https://al-amira.aurexis.cc",
+    "cashOnDelivery": true,
+    "shipsToAllGovernorates": true,
+    "source": "Store repo packages/database/prisma/default-settings.json: payment.cod.enabled = true; the active shipping zones list all 27 governorates. Re-checked at render time from <origin>/v1/catalog/settings when the store answers."
+  },
+  "cta": "اطلبي على واتساب",
+  "adColours": [
+    "بني", "بني غامق", "كافيه", "كافيه غامق", "كافيه فاتح", "كاكاوي", "جملي", "عودي",
+    "بيج", "بيج فاتح", "كريمي", "أوف وايت",
+    "أسود", "كحلي", "زيتي", "زيتوني", "أخضر ملكي", "رمادي", "رصاصي", "رصاصي فاتح", "موف غامق"
+  ],
+  "catalog": "catalog/catalog.json"
+}

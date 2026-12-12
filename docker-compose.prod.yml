@@ -44,6 +44,8 @@ services:
       BRAIN_DIR: /app/brain
       FFMPEG_PATH: ffmpeg
       PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://zahzah.aurexis.cc}
+      # The online store signs new orders with it; made once by deploy.sh in .env.internal
+      STORE_WEBHOOK_SECRET: ${STORE_WEBHOOK_SECRET:-}
       TZ: Africa/Cairo
     volumes:
       - zahzah_media:/app/output

@@ -1,5 +1,8 @@
 import { query, type Row } from '../db/pool.js';
 import { listLibrary } from './library.js';
+import { storeSyncStatus } from '../store/storeCatalog.js';
+import { mapStoreOrder } from '../store/storeOrders.js';
+import { radarStates } from '../intel/competitorRadar.js';
 import type {
   ApprovalStatus,
   AppNotification,
@@ -60,6 +63,7 @@ export function mapProject(r: Row): Project {
     brandStyle: r.brand_style ?? 'deep',
     mediaBuyerMode: r.media_buyer_mode ?? 'suggest',
     adMonthlyBudgetEgp: r.ad_monthly_budget_egp ?? 0,
+    storeUrl: orUndefined(r.store_url),
   };
 }
 
@@ -245,6 +249,9 @@ function mapCompetitor(r: Row): CompetitorProfile {
       whyItWentViral: '',
       whyItWentViralAr: '',
     },
+    source: r.source === 'radar' ? 'radar' : 'owner',
+    ...(Array.isArray(r.source_urls) && r.source_urls.length ? { sourceUrls: r.source_urls } : {}),
+    ...(Array.isArray(profile.radarPosts) && profile.radarPosts.length ? { radarPosts: profile.radarPosts } : {}),
     aiUpgradeRecommendations:
       profile.aiUpgradeRecommendations ??
       lines(r.recommended_upgrades).map((detail) => ({
@@ -320,7 +327,7 @@ export async function countReadyDays(): Promise<Record<string, number>> {
 
 /** Everything the dashboard shows. Polled every 30 s, so history is bounded. */
 export async function loadBootstrapState(): Promise<BootstrapState> {
-  const [owners, projects, snapshots, campaigns, leads, posts, notifications, competitors, reports, workflows, runs, readyDays, buyerActions, library] =
+  const [owners, projects, snapshots, campaigns, leads, posts, notifications, competitors, reports, workflows, runs, readyDays, buyerActions, library, storeSync, storeOrders] =
     await Promise.all([
       query('SELECT * FROM owner_profile ORDER BY created_at LIMIT 1'),
       query('SELECT * FROM projects ORDER BY created_at, id'),
@@ -364,11 +371,17 @@ export async function loadBootstrapState(): Promise<BootstrapState> {
          ORDER BY created_at DESC, id LIMIT 200`
       ),
       listLibrary(),
+      storeSyncStatus(),
+      query(`SELECT * FROM store_orders WHERE received_at > NOW() - INTERVAL '120 days' ORDER BY received_at DESC, id LIMIT 300`),
     ]);
+  const competitorRadar = await radarStates();
 
   return {
     owner: mapOwner(owners[0]),
-    projects: projects.map(mapProject),
+    projects: projects.map((r) => {
+      const sync = storeSync.get(r.id);
+      return sync && r.store_url ? { ...mapProject(r), storeSync: sync } : mapProject(r);
+    }),
     snapshots: snapshots.map(mapSnapshot),
     campaigns: campaigns.map(mapCampaign),
     leads: leads.map(mapLead),
@@ -381,5 +394,7 @@ export async function loadBootstrapState(): Promise<BootstrapState> {
     buyerActions: buyerActions.map(mapBuyerAction),
     library,
     rollingBufferDaysReady: readyDays,
+    storeOrders: storeOrders.map(mapStoreOrder),
+    competitorRadar,
   };
 }

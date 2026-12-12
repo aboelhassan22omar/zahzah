@@ -228,7 +228,8 @@ INSERT INTO workflow_settings (id, filename) VALUES
     ('wf-02', '02-social-and-ads-metrics-sync.json'),
     ('wf-03', '03-whatsapp-24-7-autoresponder.json'),
     ('wf-04', '04-comment-to-dm-and-weekly-digest.json'),
-    ('wf-05', '05-media-buyer.json')
+    ('wf-05', '05-media-buyer.json'),
+    ('wf-06', '06-messenger-instagram-dm.json')
 ON CONFLICT (id) DO NOTHING;
 
 -- 12. One-time data steps that already ran (demo seed). Never edit by hand.
@@ -314,6 +315,8 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS media_buyer_mode TEXT NOT NULL DEF
     CHECK (media_buyer_mode IN ('off', 'suggest', 'auto'));
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS ad_monthly_budget_egp NUMERIC(12, 2) NOT NULL DEFAULT 0
     CHECK (ad_monthly_budget_egp >= 0);
+-- The project's online store (https://...). Its catalog feeds the bot; links to it are allowed in replies and posts.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS store_url TEXT;
 
 ALTER TABLE owner_profile ADD COLUMN IF NOT EXISTS bootstrap_email TEXT;
 
@@ -408,3 +411,95 @@ CREATE TABLE IF NOT EXISTS library_items (
 
 CREATE INDEX IF NOT EXISTS idx_library_items_project_kind
     ON library_items (project_id, kind, created_at DESC);
+
+-- Online store link (2026-12-11): the catalog read from the project's store (store_url), every 30 minutes.
+--   catalog: products (name, price in EGP, colours, options, material, link, photos), shipping and payment.
+--   derived_price_summary: the price line made from it; it fills projects.public_price_summary while the
+--   owner left that empty (and follows the catalog as long as nobody edited it).
+CREATE TABLE IF NOT EXISTS store_catalogs (
+    project_id UUID PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    store_url TEXT NOT NULL,
+    catalog JSONB,
+    product_count INT NOT NULL DEFAULT 0,
+    derived_price_summary TEXT,
+    synced_at TIMESTAMPTZ,
+    last_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_error TEXT
+);
+
+-- Orders placed on the online store, sent by the store to POST /api/integrations/store/orders.
+-- One row per order number and project: a repeated delivery changes nothing and alerts nobody.
+CREATE TABLE IF NOT EXISTS store_orders (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    order_number TEXT NOT NULL,
+    placed_at TIMESTAMPTZ NOT NULL,
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    governorate TEXT,
+    city TEXT,
+    address TEXT,
+    items JSONB NOT NULL DEFAULT '[]'::jsonb,
+    subtotal_egp NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    shipping_egp NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    discount_egp NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    total_egp NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    payment_method TEXT,
+    notes TEXT,
+    admin_url TEXT,
+    alert_sent_to TEXT,
+    alert_error TEXT,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (project_id, order_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_store_orders_project_received
+    ON store_orders (project_id, received_at DESC);
+
+-- Owner alerts on WhatsApp without paid templates (owner, 2026-12-12: no card, nothing paid).
+-- WhatsApp delivers free text only to a phone that wrote to the bot number in the last 24 hours. So every
+-- owner alert (store order, customer needs you, deal ready, Friday report) is written here first: sent at
+-- once while the owner's window is open, else kept pending and delivered together the moment the owner
+-- sends any message to the bot number. It is also on the dashboard (notifications / weekly reports).
+CREATE TABLE IF NOT EXISTS owner_alerts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NULL REFERENCES projects(id) ON DELETE CASCADE,
+    phone TEXT NOT NULL, -- +20…, the project's alert phone or OWNER_PHONE
+    kind TEXT NOT NULL CHECK (kind IN ('store_order', 'needs_human', 'deal_ready', 'weekly_digest', 'other')),
+    body TEXT NOT NULL, -- the full alert, Egyptian Arabic
+    short_body TEXT, -- one or two lines for the pending summary
+    ref_id UUID NULL, -- weekly_reports.id for a Friday report: marked sent when it is delivered
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    delivered_at TIMESTAMPTZ,
+    delivered_via TEXT CHECK (delivered_via IN ('direct', 'template', 'owner_reply')),
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_owner_alerts_pending ON owner_alerts (phone, created_at) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_owner_alerts_recent ON owner_alerts (created_at DESC);
+
+-- When each owner phone last wrote to the bot number (opens WhatsApp's free 24-hour window).
+CREATE TABLE IF NOT EXISTS owner_contacts (
+    phone TEXT PRIMARY KEY, -- +20…
+    last_inbound_at TIMESTAMPTZ NOT NULL,
+    last_text TEXT,
+    nudged_at TIMESTAMPTZ -- last dashboard reminder "send any message so the alerts reach you"
+);
+
+-- Competitor radar (owner, 2026-12-12: "هو اللي يدور على النت على المنافسين"): Gemini with Google Search
+-- finds the project's competitors and their best posts by itself, weekly and on demand.
+--   competitors.source = 'radar' for rows it found ('owner' = added by hand); source_urls = where it read it.
+--   competitors.profile.radarPosts = their best posts: url, title, views only when a source states it.
+--   competitor_radar = one row per project: the "winning patterns" the content generator reads
+--   (backend/src/intel/competitorRadar.ts getWinningPatterns), the sources, and when it last ran.
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'owner';
+ALTER TABLE competitors ADD COLUMN IF NOT EXISTS source_urls JSONB NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS competitor_radar (
+    project_id UUID PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    patterns JSONB, -- WinningPatterns (hooks, formats, angles, offers, ctas, avoid, summaryAr)
+    sources JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{url, title}] from Google Search
+    searched_at TIMESTAMPTZ, -- last run that produced results
+    last_attempt_at TIMESTAMPTZ,
+    status TEXT NOT NULL DEFAULT 'never' CHECK (status IN ('never', 'running', 'done', 'partial', 'failed')),
+    error TEXT,
+    searches_used INT NOT NULL DEFAULT 0
+);

@@ -12,11 +12,16 @@ import { renderMissingAssets, whenRendersFinish } from './repo/media.js';
 import { authRoutes } from './routes/authRoutes.js';
 import { HttpError, matchRoute, readJsonBody, sendError, sendJson, type Route } from './routes/http.js';
 import { handleTikTokCallback, integrationRoutes, TIKTOK_CALLBACK_PATH } from './routes/integrationRoutes.js';
+import { intelRoutes } from './routes/intelRoutes.js';
 import { serviceRoutes } from './routes/serviceRoutes.js';
 import { stateRoutes } from './routes/stateRoutes.js';
+import { startStoreSync } from './store/storeCatalog.js';
+import { startCompetitorRadarSchedule } from './intel/competitorRadar.js';
+import { importRealPhotos } from './store/realPhotos.js';
+import { receiveStoreOrder, STORE_ORDERS_PATH } from './store/storeOrders.js';
 import { checkFfmpegAvailable } from './video/videoBuilderService.js';
 
-const privateRoutes: Route[] = [...stateRoutes, ...serviceRoutes, ...integrationRoutes];
+const privateRoutes: Route[] = [...stateRoutes, ...serviceRoutes, ...integrationRoutes, ...intelRoutes];
 
 async function healthPayload() {
   return {
@@ -27,7 +32,7 @@ async function healthPayload() {
     database: (await isDatabaseUp()) ? 'up' : 'down',
     port: config.port,
     ffmpegAvailable: checkFfmpegAvailable(),
-    models: { claude: config.claudeModel, geminiImage: config.geminiImageModel },
+    models: { text: config.geminiTextModel, geminiImage: config.geminiImageModel, ...(config.anthropicApiKey ? { claude: config.claudeModel } : {}) },
     timestamp: new Date().toISOString(),
   };
 }
@@ -55,6 +60,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return;
   }
 
+  // The online store sends new orders with its own secret (STORE_WEBHOOK_SECRET), not a login.
+  if (method === 'POST' && urlPath === STORE_ORDERS_PATH) {
+    sendJson(res, 200, await receiveStoreOrder(req, await readJsonBody(req)));
+    return;
+  }
+
   const isPublic = urlPath.startsWith('/api/auth/');
   // Unknown /api paths also answer 401, so the API cannot be explored without a login.
   if (!isPublic && urlPath.startsWith('/api/')) await authorize(req, method);
@@ -77,6 +88,12 @@ async function start(): Promise<void> {
   await migrateWithRetry();
   await ensureOwner();
   await ensureFirstProject();
+  // The online stores (projects.store_url): products for the bot, now and every 30 minutes.
+  startStoreSync();
+  // Competitor radar: Gemini + Google Search, weekly (Saturday 10:00 Cairo), one project at a time.
+  startCompetitorRadarSchedule();
+  // The owner's real product photos (assets/brands/<slug>/real-photos) join the library once.
+  await importRealPhotos().catch((err) => console.error('[library] real photos:', (err as Error).message));
   // In the background: posts waiting for their picture or video get it.
   renderMissingAssets()
     .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))

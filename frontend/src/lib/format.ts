@@ -72,7 +72,15 @@ export const cairoDay = (value: string | Date = new Date()) =>
 /** Minutes a customer has been waiting. SLA breach is > 15. */
 export const minutesSince = (iso: string, now = Date.now()) => (now - new Date(iso).getTime()) / 60_000;
 
-export const waLink = (phone: string) => `https://wa.me/${phone.replace(/\D/g, '')}`;
+/** wa.me wants the full international number: 01012345678, 0020…, +20… and Arabic digits all work. */
+export const waLink = (phone: string) => {
+  const digits = phone
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/\D/g, '')
+    .replace(/^00/, '')
+    .replace(/^0(?=1\d{9}$)/, '20');
+  return `https://wa.me/${digits}`;
+};
 export const cx = (...parts: unknown[]) => parts.filter((p): p is string => typeof p === 'string' && p !== '').join(' ');
 
 /** Egyptian counting: countAr(n, 'بوست واحد', 'بوستين', 'بوستات', 'بوست') gives "بوستين", "3 بوستات", "13 بوست". */

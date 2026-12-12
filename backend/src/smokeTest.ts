@@ -37,6 +37,14 @@ const { buttonText, cleanDisplayText, fitText, measureText } = await import('./m
 const { createServicesServer } = await import('./server.js');
 const { generateSpeech, pcmToWav } = await import('./tts/ttsService.js');
 const { buildShortVideo } = await import('./video/videoBuilderService.js');
+const phone = await import('./lib/phone.js');
+const store = await import('./store/storeCatalog.js');
+const orders = await import('./store/storeOrders.js');
+const real = await import('./store/realPhotos.js');
+const seller = await import('./claude/salesBot.engine.js');
+const radar = await import('./intel/competitorRadar.js');
+const alerts = await import('./alerts/ownerAlerts.js');
+const ai = await import('./ai/textProvider.js');
 
 // Amounts that appear nowhere in the code, so finding them proves where they came from.
 const PRICE = 'الباقة الأساسية 1,357 ج.م شهرياً، وباقة الفروع 2,468 ج.م شهرياً.';
@@ -203,6 +211,208 @@ async function testWhatsApp(): Promise<void> {
     assert.ok(short >= 4 && long <= 11 && short < long, 'the delay grows with the reply');
   }
   assert.equal(computeTypingDelaySec('x', 6, 6), 6);
+}
+
+// A store like al-amira.aurexis.cc (prices in piasters, relative image paths).
+const SHOP = 'https://shop.example.eg';
+const CATALOG = store.toCatalog(
+  SHOP,
+  [
+    {
+      slug: 'khimar-malaysian-set', nameAr: 'الطقم الماليزي شريطة', price: 35000, inStock: true, material: 'شيفون خليجي مستورد',
+      colors: [{ id: 'c1', nameAr: 'كحلي' }, { id: 'c2', nameAr: 'بيج' }], sizes: [],
+      variants: [{ colorId: 'c1', price: 35000, available: true }, { colorId: 'c2', price: 35000, available: false }],
+      images: [{ url: '/products/khimar-malaysian-set/1.webp', alt: 'كحلي' }],
+    },
+    {
+      slug: 'khimar-french-mudarraj', nameAr: 'الخمار الفرنسي المدرج', price: 43000, inStock: true, colors: [{ id: 'c3', nameAr: 'موف' }], sizes: ['بدون نقاب', 'بالنقاب'],
+      variants: [{ size: 'بدون نقاب', colorId: 'c3', price: 43000 }, { size: 'بالنقاب', colorId: 'c3', price: 55000 }], images: [],
+    },
+    { slug: 'demo', nameAr: 'تجربة', price: 100, isDemo: true },
+  ],
+  { shipping: { zones: [{ name: 'القاهرة والجيزة', governorates: ['القاهرة', 'الجيزة'], rate: 5500, minDays: 1, maxDays: 3 }], defaultRate: 6500, freeThreshold: 150000 }, payment: { cod: true } }
+);
+
+async function testStore(): Promise<void> {
+  // Phones: any way an Egyptian writes a number is the same number.
+  for (const typed of ['01012345678', '+20 101 234 5678', '00201012345678', '٠١٠١٢٣٤٥٦٧٨', '20 10 1234-5678', '1012345678']) {
+    assert.equal(phone.normalizePhone(typed), '+201012345678', typed);
+    assert.equal(phone.waNumber(typed), '201012345678', typed);
+  }
+  assert.equal(phone.normalizePhone('0223456789'), '+20223456789', 'Cairo landline');
+  assert.equal(phone.normalizePhone('+44 20 7946 0958'), '+442079460958');
+  for (const wrong of ['123', '0101234567', 'hello', '+20 5555']) assert.equal(phone.normalizePhone(wrong), null, wrong);
+
+  // Catalog: EGP, options, sold-out colours, absolute links, no demo products.
+  assert.deepEqual(CATALOG.products.map((p) => [p.slug, p.priceEgp, p.maxPriceEgp]), [['khimar-malaysian-set', 350, 350], ['khimar-french-mudarraj', 430, 550]]);
+  assert.deepEqual(CATALOG.products[0].soldOutColors, ['بيج']);
+  assert.equal(CATALOG.products[0].images[0].url, `${SHOP}/products/khimar-malaysian-set/1.webp`);
+  assert.equal(CATALOG.products[1].url, `${SHOP}/products/khimar-french-mudarraj`);
+  assert.deepEqual(CATALOG.payment, ['كاش عند الاستلام']);
+  assert.equal(store.derivePriceSummary(CATALOG), 'الأسعار من 350 لـ550 جنيه حسب القطعة');
+  assert.equal(pricing.inventsPrice('الطقم 350 والشحن 55 جنيه', store.catalogAmounts(CATALOG)), false);
+  assert.equal(pricing.inventsPrice('الطقم بـ300 جنيه', store.catalogAmounts(CATALOG)), true);
+
+  // Links: only the project's own store.
+  assert.deepEqual(store.foreignLinks(`اطلبي من هنا ${SHOP}/products/x و www.shop.example.eg/cart`, SHOP), []);
+  assert.deepEqual(store.foreignLinks('شوفي https://evil.com/x و wa.me/2010', SHOP), ['https://evil.com/x', 'wa.me/2010']);
+  assert.equal(store.foreignLinks('بدون لينكات', null).length, 0);
+  assert.equal(store.foreignLinks(`${SHOP}/products/x`, null).length, 1, 'no store: no link at all');
+
+  // The retail seller: no menu, feminine, one detail per message, never a call, links to the store only.
+  store.rememberCatalog(CATALOG);
+  const shop = { projectName: 'دار الأميرة', storeUrl: SHOP, industry: 'حجاب ونقاب', dealAlertPhone: '01000000002' };
+  const hello = await services.handleWhatsAppMessage({ ...shop, messageText: 'السلام عليكم' });
+  assert.doesNotMatch(hello.replyText, /1️⃣|ابعت رقم/); assert.match(hello.replyText, /بيكي/);
+  const one = await services.handleWhatsAppMessage({ ...shop, messageText: '1' });
+  assert.notEqual(one.handledBy, 'menu_bot', 'a bare number is not a menu choice in a shop');
+  const asked = await services.handleWhatsAppMessage({ ...shop, messageText: 'الطقم الماليزي بكام؟' });
+  assert.match(asked.replyText, /350 جنيه/); assert.ok(asked.replyText.includes(`${SHOP}/products/khimar-malaysian-set`));
+  assert.deepEqual(store.foreignLinks(asked.replyText, SHOP), []);
+  const ship = await services.handleWhatsAppMessage({ ...shop, messageText: 'الشحن للجيزة بكام؟' });
+  assert.match(ship.replyText, /55 جنيه/);
+
+  // The order, detail by detail, then the summary and the confirmation.
+  const history: Array<{ from: 'customer' | 'business'; text: string }> = [];
+  const say = (text: string) => {
+    const step = seller.retailReply({ brand: 'دار الأميرة', facts: [], history, message: text, shop: { storeUrl: SHOP, products: [{ name: 'الطقم الماليزي شريطة', price: '350 جنيه', url: `${SHOP}/products/khimar-malaysian-set` }], shipping: [{ governorates: ['القاهرة', 'الجيزة'], fee: '55 جنيه', days: '1 لـ3 أيام شغل' }], payment: ['كاش عند الاستلام'] } });
+    history.push({ from: 'customer', text }, { from: 'business', text: step.reply });
+    return step;
+  };
+  const steps = ['عايزة الطقم الماليزي', 'كحلي', '2', 'منى أحمد', '01012345678', 'الجيزة', 'فيصل شارع العشرين عمارة 5'].map(say);
+  for (const step of steps) {
+    assert.ok((step.reply.match(/[?؟]/g) ?? []).length <= 1, `one question: ${step.reply}`);
+    assert.doesNotMatch(step.reply, /(هنكلمك|هيكلمك|نتصل|مكالم)/);
+  }
+  assert.match(steps.at(-1)!.reply, /الشحن لـالجيزة: 55 جنيه/); assert.match(steps.at(-1)!.reply, /أأكدلك الطلب/);
+  const done = say('أيوه تمام');
+  assert.equal(done.dealReady, true); assert.match(done.reply, /هنا على واتساب/); assert.match(done.summary, /منى أحمد/);
+
+  // Store orders: the contract, the secret, the owner's alert.
+  const body = {
+    event: 'order.created', project: 'dar-al-amira', orderNumber: 'AM-1001', createdAt: '2026-12-11T10:00:00Z',
+    customer: { name: 'منى', phone: '01012345678', governorate: 'الجيزة', city: 'فيصل', address: 'شارع العشرين' },
+    items: [{ name: 'الطقم الماليزي شريطة', slug: 'khimar-malaysian-set', color: 'كحلي', size: null, quantity: 2, unitPriceEgp: 350, lineTotalEgp: 700 }],
+    subtotalEgp: 700, shippingEgp: 55, discountEgp: 0, totalEgp: 755, paymentMethod: 'cod', notes: null, adminUrl: 'https://shop.example.eg/admin/orders/AM-1001',
+  };
+  const order = orders.readOrder(body);
+  const alert = orders.orderAlertText(order, 'دار الأميرة');
+  for (const part of ['رقم AM-1001', 'https://wa.me/201012345678', 'الجيزة', '2 × الطقم الماليزي شريطة (كحلي): 700 جنيه', 'الإجمالي: 755 جنيه', 'كاش عند الاستلام', body.adminUrl]) {
+    assert.ok(alert.includes(part), part);
+  }
+  assert.throws(() => orders.readOrder({ ...body, items: [] }), /items/);
+  assert.throws(() => orders.readOrder({ ...body, event: 'order.updated' }));
+  const secret = config.storeWebhookSecret;
+  (config as { storeWebhookSecret: string }).storeWebhookSecret = 'right-secret';
+  assert.equal(orders.storeTokenMatches('Bearer right-secret'), true);
+  for (const wrong of [undefined, '', 'Bearer wrong', 'right-secret', 'Bearer right-secre']) assert.equal(orders.storeTokenMatches(wrong), false, String(wrong));
+  (config as { storeWebhookSecret: string }).storeWebhookSecret = '';
+  assert.equal(orders.storeTokenMatches('Bearer '), false, 'no secret set: every order is refused');
+  (config as { storeWebhookSecret: string }).storeWebhookSecret = secret;
+}
+
+/** Every product of dar-al-amira has real photos in the folder, and no file marked as never-send is there. */
+async function testRealPhotoFolder(): Promise<void> {
+  const root = path.join(real.BRANDS_DIR, 'dar-al-amira', 'real-photos');
+  const names = JSON.parse(await fs.readFile(path.join(root, 'products.json'), 'utf8')) as Record<string, string>;
+  for (const slug of Object.keys(names)) {
+    const files = (await fs.readdir(path.join(root, slug)).catch(() => [] as string[])).filter((f) => /\.(jpe?g|png|webp)$/i.test(f));
+    assert.ok(files.length > 0, `${slug} has real photos`);
+    for (const f of files) assert.doesNotMatch(f, /(_CHROMA_SOURCE_|DO_NOT_UPLOAD|watermark|الحور|المحجبات)/i, `${slug}/${f}`);
+  }
+  assert.equal(real.colourOfFile('7-front-lead-grey.jpg'), 'رصاصي');
+  assert.equal(real.colourOfFile('3-front-cafe.jpg'), 'كافيه');
+}
+
+/** Competitor radar facts rule, free-tier pacing and the owner's 24-hour window (pure parts). */
+async function testRadarAndAlerts(): Promise<void> {
+  assert.equal(radar.parseCount('1.2M views'), 1_200_000);
+  assert.equal(radar.parseCount('١٢ ألف مشاهدة'), 12_000);
+  assert.equal(radar.parseCount('45,300 views'), 45_300);
+  assert.equal(radar.parseCount('2.5 مليون'), 2_500_000);
+  for (const none of ['', 'viral', 'كتير جداً', undefined]) assert.equal(radar.parseCount(none), null, String(none));
+  const hosts = new Set(['facebook.com', 'tiktok.com']);
+  assert.equal(radar.linkAllowed('https://www.facebook.com/shop1', hosts), 'https://www.facebook.com/shop1');
+  assert.equal(radar.linkAllowed('https://www.tiktok.com/@shop/video/1', hosts), 'https://www.tiktok.com/@shop/video/1');
+  assert.equal(radar.linkAllowed('https://invented.example/x', hosts), null, 'a host the search did not return');
+  assert.equal(radar.linkAllowed('javascript:alert(1)', hosts), null);
+  const found = radar.cleanCompetitors({ competitors: [
+    { name: 'محل أ', platform: 'facebook', url: 'https://facebook.com/a', sourceUrl: 'https://facebook.com/a', whatTheySell: 'خمارات', whyCustomersBuy: 'ألوان كتير', ourEdge: 'مقاسات', copyThis: ['جربي اللون'],
+      posts: [
+        { url: 'https://www.tiktok.com/@a/video/1', title: 'تجربة لون', viewsText: '1.2M views', hookFirst3s: 'شوفي اللون ده', format: 'تجربة', angle: 'لون', whyItWorked: 'لون باين', sourceUrl: 'https://www.tiktok.com/@a/video/1' },
+        { url: 'https://www.tiktok.com/@a/video/2', title: 'بدون رقم', viewsText: 'كتير', hookFirst3s: 'x', format: 'y', angle: 'z', whyItWorked: 'w', sourceUrl: '' },
+        { url: 'https://made-up.example/v', title: 'مخترع', viewsText: '9M', hookFirst3s: 'x', format: 'y', angle: 'z', whyItWorked: 'w', sourceUrl: 'https://made-up.example/v' },
+      ] },
+    { name: 'محل مخترع', platform: 'instagram', url: 'https://nowhere.example/b', sourceUrl: '', posts: [] },
+  ] }, hosts);
+  assert.equal(found.length, 1, 'a competitor without a searched link is dropped');
+  assert.deepEqual(found[0].posts.map((p) => p.views), [1_200_000, null], 'views only from a stated count; invented hosts dropped');
+  assert.equal(found[0].posts[0].platform, 'tiktok');
+  assert.deepEqual(radar.jsonFromText('```json\n{"competitors":[]}\n```'), { competitors: [] });
+
+  // Due: never searched; not again within 20 hours; weekly on Saturday from 10:00 Cairo.
+  const sat = new Date('2026-12-19T09:30:00Z'); // Saturday 11:30 Cairo
+  assert.equal(radar.radarDue(undefined, sat), true);
+  assert.equal(radar.radarDue({ searched_at: null, last_attempt_at: new Date(sat.getTime() - 3_600_000) }, sat), false);
+  assert.equal(radar.radarDue({ searched_at: new Date('2026-12-12T09:00:00Z'), last_attempt_at: new Date('2026-12-12T09:00:00Z') }, sat), true);
+  assert.equal(radar.radarDue({ searched_at: new Date('2026-12-17T09:00:00Z'), last_attempt_at: new Date('2026-12-17T09:00:00Z') }, sat), false);
+  assert.equal(radar.radarDue({ searched_at: new Date('2026-12-12T09:00:00Z'), last_attempt_at: new Date('2026-12-12T09:00:00Z') }, new Date('2026-12-18T09:30:00Z')), false, 'Friday waits for Saturday');
+
+  // Google's 429: a short wait from retryDelay, an hour when the daily quota is gone.
+  assert.equal(ai.cooldownAfter429('{"retryDelay":"37s"}'), 37_000);
+  assert.equal(ai.cooldownAfter429('quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier'), 3_600_000);
+  assert.equal(ai.geminiRestKey('gemini-3.8-flash', true), 'gemini-3.8-flash+tools', 'search quota is kept apart from replies');
+  assert.ok(ai.geminiModels().length >= 1);
+
+  // The owner's free 24-hour window (ten minutes of margin).
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  assert.equal(alerts.windowIsOpen(new Date(now - 23 * 3_600_000), now), true);
+  assert.equal(alerts.windowIsOpen(new Date(now - 24 * 3_600_000 + 5 * 60_000), now), false);
+  assert.equal(alerts.windowIsOpen(null, now), false);
+}
+
+async function testRealPhotos(): Promise<void> {
+  for (const m of ['ممكن صور على الطبيعة؟', 'عايزة صور حقيقية للطقم', 'عايزة أشوفها في الحقيقة', 'صورة حقيقية للقطعة']) assert.equal(real.asksForRealPhotos(m), true, m);
+  for (const m of ['بكام الطقم؟', 'عندكم كحلي؟']) assert.equal(real.asksForRealPhotos(m), false, m);
+  assert.equal(real.asksForStudioPhotos('ابعتيلي صور الموقع'), true);
+  assert.equal(real.colourOfFile('4-back-side-navy.jpg'), 'كحلي');
+  assert.equal(real.colourOfFile('7-palette.jpg'), 'كل الألوان');
+  assert.equal(real.colourOfFile('1.jpg'), undefined);
+
+  const products = [
+    { slug: 'khimar-malaysian-set', name: 'الطقم الماليزي شريطة', colors: ['كحلي', 'بيج', 'بني'] },
+    { slug: 'khimar-triangular-set', name: 'الطقم المثلث', colors: ['كحلي', 'رمادي'] },
+    { slug: 'ninja-pinless-set', name: 'طقم الطرحة بدون دبابيس (النينجا)', colors: ['كحلي'] },
+    { slug: 'scarf-satin-trim', name: 'طرحة سادة بطرف ستان', colors: ['أسود'] },
+  ];
+  const photo = (slug: string, file: string) => ({ id: `${slug}/${file}`, label: '', fileName: `real-${slug}-${file}`, slug, colour: real.colourOfFile(file) });
+  const photos = [
+    ...['1-front-taupe.jpg', '2-front-purple.jpg', '4-back-side-navy.jpg', '5-front-beige.jpg', '6-front-brown.jpg', '7-palette.jpg'].map((f) => photo('khimar-malaysian-set', f)),
+    ...['1-front-grey.jpg', '2-front-navy.jpg'].map((f) => photo('khimar-triangular-set', f)),
+  ];
+  const plan = (message: string, earlier: string[] = []) => real.planRealPhotos({ message, earlier, products, photos });
+
+  const navy = plan('عايزة صور على الطبيعة للطقم الماليزي الكحلي');
+  assert.equal(navy.kind, 'send');
+  if (navy.kind === 'send') {
+    assert.equal(navy.photos.length, real.MAX_REAL_PHOTOS);
+    assert.equal(navy.photos[0].colour, 'كحلي', 'the colour she asked for comes first');
+    assert.ok(navy.photos.every((p) => p.slug === 'khimar-malaysian-set'));
+    assert.ok(!navy.photos.some((p) => p.colour === 'كل الألوان'), 'the colour palette comes last');
+  }
+  const fromHistory = plan('ممكن صور حقيقية؟', ['بكام المثلث؟']);
+  assert.equal(fromHistory.kind, 'send');
+  if (fromHistory.kind === 'send') assert.equal(fromHistory.slug, 'khimar-triangular-set');
+  assert.equal(plan('ممكن صور على الطبيعة؟').kind, 'ask', 'which piece is unclear: one question');
+  assert.equal(plan('صور على الطبيعة للطقم').kind, 'ask', 'several pieces are sets');
+  assert.deepEqual(plan('صور حقيقية للنينجا'), { kind: 'none', slug: 'ninja-pinless-set' });
+  assert.equal(real.productOf('الطرحة السادة', products)?.slug, 'scarf-satin-trim');
+
+  // Through the seller: photos without a public address go to a person, never a promise left hanging.
+  const reply = await services.handleWhatsAppMessage({ projectName: 'دار الأميرة', storeUrl: SHOP, messageText: 'ممكن صور على الطبيعة؟' });
+  assert.match(reply.replyText, /أنهي قطعة/); assert.equal(reply.photos, undefined);
+  const site = await services.handleWhatsAppMessage({ projectName: 'دار الأميرة', storeUrl: SHOP, messageText: 'ابعتيلي صور الطقم الماليزي اللي على الموقع' });
+  assert.ok(site.replyText.includes(`${SHOP}/products/khimar-malaysian-set`), site.replyText);
 }
 
 async function testComments(): Promise<void> {
@@ -452,6 +662,10 @@ async function main(): Promise<void> {
   await check('social copy: no invented prices, hook, season, feedback', testCopy);
   await check('WhatsApp replies', testWhatsApp);
   await check('comment replies', testComments);
+  await check('online store: phones, catalog, links, the shop seller, orders', testStore);
+  await check('real product photos', testRealPhotos);
+  await check('real photos for every dar-al-amira product', testRealPhotoFolder);
+  await check('competitor radar facts, Gemini free-tier pacing, owner alert window', testRadarAndAlerts);
   await check('competitor audit and weekly digest', testIntel);
   await check('text layout', testTextLayout);
   await check('render queue', testQueue);

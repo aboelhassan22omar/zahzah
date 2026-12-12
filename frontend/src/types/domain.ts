@@ -58,6 +58,51 @@ export interface Project {
   mediaBuyerMode?: MediaBuyerMode;
   /** Most the ads may spend in one calendar month. 0 = no limit set. */
   adMonthlyBudgetEgp?: number;
+  /** The project's online store (https://...). Its products feed the bot; only links to it are allowed. */
+  storeUrl?: string;
+  /** Last read of the store's products (every 30 minutes, or from the settings button). */
+  storeSync?: StoreSyncStatus;
+}
+
+export interface StoreSyncStatus {
+  /** ISO time of the last successful read; '' = never. */
+  syncedAt: string;
+  productCount: number;
+  /** Arabic sentence when the last try failed. */
+  error?: string;
+}
+
+/** One order placed on the project's online store (sent by the store, table store_orders). */
+export interface StoreOrderItem {
+  name: string;
+  slug?: string;
+  color?: string | null;
+  size?: string | null;
+  quantity: number;
+  unitPriceEgp: number;
+  lineTotalEgp: number;
+}
+
+export interface StoreOrder {
+  id: string;
+  projectId: string;
+  orderNumber: string;
+  placedAt: string;
+  customerName: string;
+  customerPhone: string;
+  governorate?: string;
+  city?: string;
+  address?: string;
+  items: StoreOrderItem[];
+  subtotalEgp: number;
+  shippingEgp: number;
+  discountEgp: number;
+  totalEgp: number;
+  paymentMethod?: string;
+  notes?: string;
+  adminUrl?: string;
+  /** Phone the WhatsApp alert went to; empty when it was not sent. */
+  alertSentTo?: string;
 }
 
 /** Background of every post and video: the brand colour itself, dark, or light. */
@@ -269,6 +314,61 @@ export interface CompetitorViralVideo {
   views: number;
   whyItWentViral: string;
   whyItWentViralAr: string;
+  /** Link of the post or video (competitor radar). */
+  url?: string;
+  /** false = no source stated the views: `views` is 0 and means unknown. */
+  viewsKnown?: boolean;
+}
+
+/** A competitor post found by the radar (Gemini + Google Search). Counts only when a source states them. */
+export interface CompetitorRadarPost {
+  url: string;
+  platform: Platform | 'website';
+  title: string;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  viewsText?: string;
+  posted?: string;
+  /** What happens or is said in the first 3 seconds. */
+  hookFirst3s: string;
+  format: string;
+  length?: string;
+  angle: string;
+  offer?: string;
+  closingLine?: string;
+  commentThemes: string[];
+  whyItWorked: string;
+  sourceUrl?: string;
+}
+
+/** What works at a project's competitors (backend intel/competitorRadar.ts getWinningPatterns). Egyptian Arabic. */
+export interface WinningPatterns {
+  projectId: string;
+  updatedAt: string;
+  summaryAr: string;
+  hooks: Array<{ text: string; why: string; exampleUrl?: string }>;
+  formats: Array<{ format: string; length?: string; why: string }>;
+  angles: string[];
+  offers: string[];
+  closingLines: string[];
+  commentThemes: string[];
+  ideas: string[];
+  avoid: string[];
+  competitors: Array<{ name: string; url?: string; platform: Platform | 'website' }>;
+  sources: Array<{ url: string; title: string }>;
+}
+
+/** The competitor radar of one project (table competitor_radar). */
+export interface CompetitorRadarState {
+  projectId: string;
+  status: 'never' | 'running' | 'done' | 'partial' | 'failed';
+  searchedAt: string | null;
+  lastAttemptAt: string | null;
+  /** Egyptian Arabic, for the owner. */
+  error?: string;
+  patterns: WinningPatterns | null;
+  sources: Array<{ url: string; title: string }>;
 }
 
 export interface CompetitorProfile {
@@ -293,6 +393,12 @@ export interface CompetitorProfile {
     detailAr: string;
   }[];
   analyzedAt: string;
+  /** 'radar' = found by the competitor radar; 'owner' (or missing) = added by hand. */
+  source?: 'owner' | 'radar';
+  /** Where the radar read it. */
+  sourceUrls?: string[];
+  /** Their best posts found by the radar. */
+  radarPosts?: CompetitorRadarPost[];
 }
 
 export interface NewCompetitorInput {
@@ -340,6 +446,10 @@ export interface DemoStoreState {
   buyerActions: MediaBuyerAction[];
   library: LibraryItem[];
   rollingBufferDaysReady: Record<string, number>;
+  /** Orders from the projects' online stores, newest first. Missing in old saved demo states. */
+  storeOrders?: StoreOrder[];
+  /** The competitor radar per project. Missing in old saved demo states. */
+  competitorRadar?: CompetitorRadarState[];
 }
 
 /** What GET /api/bootstrap (and every mutation) returns. */
@@ -397,5 +507,6 @@ export type ProjectChannelsPatch = Pick<
       | 'brandAccent'
       | 'brandStyle'
       | 'salesFacts'
+      | 'storeUrl'
     >
   >;
