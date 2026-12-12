@@ -284,8 +284,8 @@ test('a poster never prints payment, even when the copy says it', async () => {
   assert.ok(mentionsPayment('Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,الدفع عند الاستلام'));
 });
 
-test('a reel never says the price (shown on screen only) and ends on the call to action, with no payment', async () => {
-  const { planStory, storyVoiceText, timeStory, storyTimeline, buildStory, sceneSpeech, voiceChain, PRICE_BEAT_SEC } = await import('../video/storyReel.js');
+test('a reel has no price at all (not said, not shown) and ends on the call to action, with no payment', async () => {
+  const { planStory, storyVoiceText, timeStory, storyTimeline, buildStory, sceneSpeech, voiceChain } = await import('../video/storyReel.js');
   const product = catalog.find((p) => p.slug === 'khimar-malaysian-set')!;
   const shots = await productShots({ product }, undefined, 5);
   const promises = { shipsToAllGovernorates: true, cashOnDelivery: true } as never;
@@ -299,8 +299,8 @@ test('a reel never says the price (shown on screen only) and ends on the call to
   assert.ok(!script.includes(spokenPrice(350)) && !script.includes('350'), script);
   assert.ok(script.trim().endsWith(`${ORDER_CTA}.`), script);
   assert.equal(script.split(ORDER_CTA).length, 2, 'the call to action is said once, last');
-  const price = plan.scenes.find((s) => s.kind === 'price')!;
-  assert.equal(sceneSpeech(price), '', 'the price scene is silent');
+  assert.equal(plan.scenes.some((s) => s.kind === 'price'), false, 'no price scene');
+  assert.ok(plan.scenes.every((s) => sceneSpeech(s).trim().length > 0), 'every scene speaks: no silent beat');
   assert.equal(plan.scenes.at(-1)!.caption, ORDER_CTA);
   // A copy line that repeats the piece's name or says a price is not used twice: the library line stands in.
   const named = planStory({ kit: amira, product, shots, seed: 3, copy: { voice: ['دوّرتي كتير على طلّة هادية؟', 'الطقم الماليزي شريطة من دار الأميرة'] } });
@@ -316,30 +316,22 @@ test('a reel never says the price (shown on screen only) and ends on the call to
   assert.deepEqual(seconds, timeStory(plan, voiceSec, 0.35, pauses));
   assert.equal(seconds.length, plan.scenes.length);
   const total = seconds.reduce((a, b) => a + b, 0);
-  assert.ok(total >= voiceSec + PRICE_BEAT_SEC + 0.35 + 1, `the reel (${total}) holds her whole voice and the price beat`);
-  // Her take pauses for the price exactly where the price scene starts, on a breath.
-  assert.equal(gaps.length, 1);
-  assert.equal(gaps[0].sec, PRICE_BEAT_SEC);
-  const priceIndex = plan.scenes.indexOf(price);
-  const priceStart = seconds.slice(0, priceIndex).reduce((a, b) => a + b, 0);
-  assert.ok(Math.abs(priceStart - (0.35 + gaps[0].at)) < 0.05, `price at ${priceStart}, gap at ${gaps[0].at}`);
-  assert.ok(Math.abs(seconds[priceIndex] - PRICE_BEAT_SEC) < 0.05);
+  assert.ok(total >= voiceSec + 0.35 + 1, `the reel (${total}) holds her whole voice`);
+  assert.equal(gaps.length, 0, 'her take plays straight through, no inserted silence');
   let at = 0;
-  for (const [i, s] of seconds.slice(0, -1).entries()) {
+  for (const s of seconds.slice(0, -1)) {
     at += s;
-    const voiceAt = at - 0.35 - (i >= priceIndex ? PRICE_BEAT_SEC : 0);
-    assert.ok(pauses.some((p) => Math.abs(p - voiceAt) < 0.05), `cut at ${at.toFixed(2)} s is on a breath`);
+    assert.ok(pauses.some((p) => Math.abs(p - (at - 0.35)) < 0.05), `cut at ${at.toFixed(2)} s is on a breath`);
   }
-  const chain = voiceChain(5, gaps).join(';');
-  assert.match(chain, /asplit=2/);
-  assert.match(chain, new RegExp(`atrim=start=0\\.000:end=${gaps[0].at.toFixed(3).replace('.', '\\.')}`));
-  assert.match(chain, /adelay=delays=2000:all=1/);
-  assert.match(chain, /concat=n=2:v=0:a=1\[vg\]$/);
   assert.deepEqual(voiceChain(5, []), ['[5:a]aresample=48000,aformat=channel_layouts=mono[vg]']);
   const build = await buildStory({ kit: amira, product, shots, promises, seed: 3 }, plan, seconds, async (name) => ({ file: `${name}.png`, w: 10, h: 10 }));
   const printed = `${build.under.toString()}\n${build.over.toString()}`;
   assert.equal(mentionsPayment(printed), false, 'the reel prints no payment');
-  assert.ok(printed.includes('350'), 'the real price is on screen');
+  assert.ok(!printed.includes('جنيه'), 'no price on screen');
+  for (const line of printed.split('\n').filter((l) => l.startsWith('Dialogue:'))) {
+    const text = line.split(',').slice(9).join(',').replace(/\{[^}]*\}/g, '');
+    assert.ok(!/(^|\D)350(\D|$)/.test(text), `no price on screen: ${text}`);
+  }
   assert.ok(printed.includes(ORDER_CTA), 'the call to action is on screen');
 });
 

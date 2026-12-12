@@ -3,7 +3,7 @@
  * stage with drifting gold light, a small pill tag, a big two-line headline with one gold word, the
  * real piece in an arched frame that pops in and breathes, floating badges, and a caption bar whose
  * current word sits in a gold box. Scene by scene: hook -> desire -> the brand and the piece -> its
- * calm colours -> the fabric -> the real price, on screen only (a silent beat: the voice never says it) ->
+ * calm colours -> the fabric (no price: never said, never shown) ->
  * «اطلبي من الموقع أو تواصلي معانا على واتساب», spoken last and on the button. One voice, one take.
  *
  * One FFmpeg process, no browser: the photo cards are RGBA stills moved and zoomed with expressions,
@@ -105,11 +105,10 @@ export function planStory(input: StoryReelInput): StoryPlan {
   const count = product.colourCount > 1 ? product.colourCount : front.length;
   const colourShots = front.slice(0, 4);
   const back = input.shots.find((shot) => shot.view === 'back');
-  const price = product.priceEgp ? Math.round(product.priceEgp) : undefined;
   const cta = whatsappCta(input.cta, input.kit.assets?.cta);
 
   // One flowing pitch in short spoken sentences (owner, 2026-12-12): hook, desire, the piece, its
-  // colours and fabric, the real price on screen only, and the call to action said last. Never payment.
+  // colours and fabric, and the call to action said last. No price. Never payment.
   const scenes: StoryScene[] = [
     { kind: 'hook', headline: hook, caption: voiceFor(0, hook), seconds: 2.8, shots: [hero] },
     { kind: 'desire', headline: desire, caption: voiceFor(1, desire), seconds: 2.8, shots: [hero] },
@@ -133,16 +132,11 @@ export function planStory(input: StoryReelInput): StoryPlan {
       shots: [hero, ...(back ? [back] : [])],
     });
   }
-  if (price) {
-    // Shown big on screen, never said: a short silent beat in her take.
-    scenes.push({ kind: 'price', headline: 'السعر', caption: '', say: '', seconds: PRICE_BEAT_SEC, shots: [] });
-  }
+  // No price in the video at all, neither said nor shown (owner, 2026-12-12): the price lives on the
+  // store and in the WhatsApp chat.
   scenes.push({ kind: 'cta', caption: cta, seconds: 3.2, shots: [] });
   return { tag: clean(input.copy?.tag, 40) || library.tag, chips: [...library.chips], scenes };
 }
-
-/** Seconds the price stays on screen in silence. */
-export const PRICE_BEAT_SEC = 2;
 
 /** What a scene says out loud ('' for a silent scene). */
 export const sceneSpeech = (scene: StoryScene): string => scene.say ?? scene.caption;

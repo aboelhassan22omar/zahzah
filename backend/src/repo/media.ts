@@ -92,8 +92,9 @@ export function layoutForPost(seed: number, product: ProductFacts, shots: Shot[]
  * v6 (owner, 2026-12-12, second round): studio pictures only (never the real photos), the price shown
  * on screen but never said, and one call to action «اطلبي من الموقع أو تواصلي معانا على واتساب»
  * spoken last and on the button. Payment is never mentioned.
+ * v7 (owner, 2026-12-12, third round): no price in the video at all, neither said nor shown.
  */
-const RENDERER_VERSION = 'fashion-media-v6-2026-12-12-studio-only-no-spoken-price';
+const RENDERER_VERSION = 'fashion-media-v7-2026-12-12-no-price-in-reels';
 const OLD_CTA = /اطلبي(?:ه|ها)? (?:دلوقتي )?من الموقع أو (?:ابعتيلنا )?على واتساب/gu;
 
 /** A fashion caption as it may go out now: no payment, the one call to action. */
