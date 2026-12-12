@@ -20,6 +20,7 @@
  *
  * The content generator reads `getWinningPatterns(projectId)` (also GET /api/projects/:id/winning-patterns).
  */
+import { researchFor } from '../brain/ownerFiles.js';
 import { UnusableOutputError, describeError } from '../ai/errors.js';
 import { geminiEnabled } from '../ai/geminiClient.js';
 import { callGemini, generateJson, geminiModels, objectSchema, parseObject, type JsonSchema } from '../ai/textProvider.js';
@@ -575,7 +576,20 @@ function mapRadar(r: Row | undefined, projectId: string): RadarState {
 /** Every project's radar, for the dashboard. */
 export async function radarStates(): Promise<RadarState[]> {
   const rows = await query(`SELECT * FROM competitor_radar`).catch(() => []);
-  return rows.map((r) => mapRadar(r, r.project_id));
+  const projects = await query(`SELECT id FROM projects`).catch(() => []);
+  const states: RadarState[] = [];
+  for (const { id } of projects) {
+    const row = rows.find((r) => r.project_id === id);
+    let state = mapRadar(row, id);
+    // No search result yet: show the owner's research file, if the project has one.
+    if (!state.patterns) {
+      const patterns = await getWinningPatterns(id);
+      if (patterns) state = { ...state, patterns, sources: patterns.sources };
+      else if (!row) continue;
+    }
+    states.push(state);
+  }
+  return states;
 }
 
 /**
@@ -590,7 +604,30 @@ export async function getWinningPatterns(projectId: string): Promise<WinningPatt
      WHERE p.id::text = lower($1) OR p.slug = lower($1)`,
     [projectId]
   ).catch(() => []);
-  return (row?.patterns as WinningPatterns | undefined) ?? null;
+  const found = (row?.patterns as WinningPatterns | undefined) ?? null;
+  if (found) return found;
+  // Until the radar finds something, the owner's own research (brain/<slug>.competitors.md) stands in.
+  const [project] = await query(
+    'SELECT id, slug, updated_at FROM projects WHERE id::text = lower($1) OR slug = lower($1)',
+    [projectId]
+  ).catch(() => []);
+  const research = project ? researchFor(project.slug) : undefined;
+  if (!research) return null;
+  return {
+    projectId: project.id,
+    updatedAt: new Date().toISOString(),
+    summaryAr: research.summaryAr,
+    hooks: research.hooks,
+    formats: research.formats,
+    angles: research.ideas.slice(0, 8),
+    offers: [],
+    closingLines: [],
+    commentThemes: [],
+    ideas: research.ideas,
+    avoid: research.avoid,
+    competitors: research.competitors.map((c) => ({ name: c.name, url: c.url, platform: platformOf(c.url ?? '') })),
+    sources: research.sources,
+  };
 }
 
 /** Two or three lines for the Friday report. Empty until the radar found something. */

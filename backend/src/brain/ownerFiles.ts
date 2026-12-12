@@ -144,3 +144,75 @@ export function planDayFor(slug: string | null | undefined, day: string): PlanDa
   if (!Number.isFinite(dayNumber)) return undefined;
   return plan[((dayNumber % plan.length) + plan.length) % plan.length];
 }
+
+// ---------------------------------------------------------------- competitor research
+
+export interface ResearchPatterns {
+  summaryAr: string;
+  hooks: Array<{ text: string; why: string; exampleUrl?: string }>;
+  formats: Array<{ format: string; why: string }>;
+  ideas: string[];
+  avoid: string[];
+  competitors: Array<{ name: string; url?: string }>;
+  sources: Array<{ url: string; title: string }>;
+}
+
+const plain = (value: string) =>
+  value
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const firstUrl = (value: string) => value.match(/\((https?:\/\/[^)\s]+)\)/)?.[1];
+
+/** Numbered items of one "### ..." block: the bold title, and the text after it. */
+function numbered(section: string): Array<{ title: string; rest: string; raw: string }> {
+  return section
+    .split(/\n(?=\d+\.\s)/)
+    .filter((block) => /^\d+\.\s/.test(block.trim()))
+    .map((block) => {
+      const raw = block.trim();
+      const bold = raw.match(/\*\*([\s\S]*?)\*\*/);
+      const title = plain(bold ? bold[1] : raw.split('\n')[0].replace(/^\d+\.\s*/, ''));
+      const rest = plain(bold ? raw.slice(raw.indexOf(bold[0]) + bold[0].length) : raw);
+      return { title, rest, raw };
+    });
+}
+
+/** The "winning patterns" summary of an owner-supplied research file (brain/<slug>.competitors.md). */
+export function parseResearch(text: string): ResearchPatterns | undefined {
+  const start = text.search(/^##\s+ملخص/m);
+  if (start < 0) return undefined;
+  const summary = text.slice(start);
+  const part = (marker: RegExp) => {
+    const parts = summary.split(/^###\s+/m);
+    return parts.find((p) => marker.test(p.split('\n')[0])) ?? '';
+  };
+  const hooks = numbered(part(/Hook|هوك/i)).map((h) => ({
+    text: h.title.replace(/^«|»$/g, '').replace(/[«»]/g, ''),
+    why: h.rest.replace(/^\(|\)$/g, '').slice(0, 240),
+    exampleUrl: firstUrl(h.raw),
+  }));
+  const formats = numbered(part(/أشكال|فورمات/)).map((f) => ({ format: f.title.replace(/:$/, ''), why: f.rest.slice(0, 240) }));
+  const ideas = numbered(part(/أفكار/)).map((i) => `${i.title.replace(/:$/, '')}: ${i.rest}`.slice(0, 300));
+  const avoid = numbered(part(/نبعد|تجنب/)).map((a) => `${a.title.replace(/:$/, '')}: ${a.rest}`.slice(0, 240));
+  const intro = plain(summary.split('\n').slice(1).find((line) => line.trim() && !line.startsWith('#')) ?? '');
+  const competitors = [...text.matchAll(/^##\s+\d+\.\s+(.+)$/gm)].map((m) => {
+    const body = text.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + 2000);
+    return { name: plain(m[1]), url: firstUrl(body) };
+  });
+  const sources = [...new Map(
+    [...text.matchAll(/\[([^\]]{2,120})\]\((https?:\/\/[^)\s]+)\)/g)]
+      .filter((m) => !/aurexis\.cc/.test(m[2]))
+      .map((m) => [m[2], { url: m[2], title: plain(m[1]) }] as const),
+  ).values()].slice(0, 60);
+  if (hooks.length === 0 && formats.length === 0) return undefined;
+  return { summaryAr: intro.slice(0, 600), hooks, formats, ideas, avoid, competitors, sources };
+}
+
+export function researchFor(slug: string | null | undefined): ResearchPatterns | undefined {
+  const safe = safeSlug(slug);
+  if (!safe) return undefined;
+  return readCached(path.join(config.brainDir, `${safe}.competitors.md`), parseResearch);
+}
