@@ -3,6 +3,7 @@
  * its colours, a detail or the back, then an end card with the logo, the real price and the
  * WhatsApp call to action. 12 to 20 seconds; the scenes stretch to fit the voice-over.
  */
+import { ORDER_CTA } from '../media/adRules.js';
 import path from 'node:path';
 import { AssDocument, ellipse, polygon, roundRect } from '../media/ass.js';
 import { fashionPalette, type BrandKit, type BrandPalette } from '../media/brandKit.js';
@@ -251,7 +252,7 @@ export function drawFashionOverlay(
   };
   const price = priceLabel(input.product.priceEgp);
   if (price) y = pill(price, y + 50, 50, 112, false, 0.35);
-  y = pill(input.kit.assets?.cta ?? 'اطلبي على واتساب', y + 30, 54, 128, true, 0.5);
+  y = pill(input.kit.assets?.cta ?? ORDER_CTA, y + 30, 54, 128, true, 0.5);
   const promises = promiseList(input.promises).filter((item) => item.icon !== 'quality').map((item) => item.text);
   if (promises.length > 0) {
     const line = fitText(promises.join('  ·  '), { maxWidth: W - 220, maxHeight: 50, maxLines: 1, maxEm: 34, minEm: 24, weight: 'medium' });
@@ -268,6 +269,6 @@ export function defaultVoiceover(input: FashionReelInput): string {
   if (product.colourCount > 1) parts.push(`متوفر بـ${colourCountLabel(product.colourCount)}`);
   const price = priceLabel(product.priceEgp);
   if (price) parts.push(`سعره ${price.replace('بـ', '')}`);
-  parts.push(input.kit.assets?.cta ?? 'اطلبي على واتساب');
+  parts.push(input.kit.assets?.cta ?? ORDER_CTA);
   return parts.join('. ') + '.';
 }

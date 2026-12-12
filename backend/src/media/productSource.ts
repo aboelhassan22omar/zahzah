@@ -218,23 +218,24 @@ export async function storeCatalog(origin: string | undefined): Promise<ProductF
   return products;
 }
 
-const settingsCache = new Map<string, { at: number; value: { cashOnDelivery: boolean; shipsToAllGovernorates: boolean } | null }>();
+const settingsCache = new Map<string, { at: number; value: { shipsToAllGovernorates: boolean } | null }>();
 const ALL_GOVERNORATES = 27;
 
 /**
- * Whether the store itself says cash on delivery and shipping to every governorate
+ * Whether the store itself ships to every governorate (payment is never advertised: the shop takes
+ * both cash on delivery and online payment, so ads leave it out)
  * (GET /v1/catalog/settings). null when it does not answer: the brand folder's values stand.
  */
-export async function storePromises(origin: string | undefined): Promise<{ cashOnDelivery: boolean; shipsToAllGovernorates: boolean } | null> {
+export async function storePromises(origin: string | undefined): Promise<{ shipsToAllGovernorates: boolean } | null> {
   if (!origin) return null;
   const cached = settingsCache.get(origin);
   if (cached && Date.now() - cached.at < STORE_TTL_MS) return cached.value;
-  let value: { cashOnDelivery: boolean; shipsToAllGovernorates: boolean } | null = null;
+  let value: { shipsToAllGovernorates: boolean } | null = null;
   try {
     const data = await fetchJson(`${origin}/v1/catalog/settings`, 6000);
     const zones: any[] = Array.isArray(data?.shipping?.zones) ? data.shipping.zones : [];
     const governorates = new Set(zones.flatMap((zone) => (Array.isArray(zone?.governorates) ? zone.governorates : [])));
-    value = { cashOnDelivery: Boolean(data?.payment?.cod), shipsToAllGovernorates: governorates.size >= ALL_GOVERNORATES };
+    value = { shipsToAllGovernorates: governorates.size >= ALL_GOVERNORATES };
   } catch {
     value = null;
   }

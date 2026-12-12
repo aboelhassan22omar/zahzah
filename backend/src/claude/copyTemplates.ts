@@ -2,6 +2,7 @@ import type { CopyGenerationRequest, CopyRegenerationRequest, VideoScriptScene }
 import { usablePriceSummary } from './pricing.js';
 import { isModestFashion } from '../media/brandKit.js';
 import { colourCountLabel, priceLabel, type ProductCopyFacts } from '../media/productSource.js';
+import { ORDER_CTA } from '../media/adRules.js';
 
 /**
  * Copy used without an AI provider. No prices, discounts or statistics in here: the price is
@@ -237,7 +238,7 @@ function fashionAngles({ en, ar }: Names, product: ProductCopyFacts | undefined)
     {
       title: `${piece} من ${ar}`,
       headlineAr: piece,
-      captionAr: [`${piece} من ${ar}. ${materialLine}`.trim(), colours && `${colours}${someColours ? `، منهم ${someColours}` : ''}.`, 'اطلبي دلوقتي من الموقع أو على واتساب وإحنا نساعدك تختاري اللون اللي يليق عليكي.'].filter(Boolean).join('\n'),
+      captionAr: [`${piece} من ${ar}. ${materialLine}`.trim(), colours && `${colours}${someColours ? `، منهم ${someColours}` : ''}.`, `${ORDER_CTA}، وإحنا نساعدك تختاري اللون اللي يليق عليكي.`].filter(Boolean).join('\n'),
       captionEn: `${en}: ${product?.nameAr ?? 'our new piece'}. Order from our store or on WhatsApp.`,
       hashtags: [tag, '#حجاب', '#خمار', '#محجبات_مصر'],
       imagePrompt: 'Real studio photo of the product from the catalogue (no generated garment).',
@@ -265,7 +266,7 @@ function fashionAngles({ en, ar }: Names, product: ProductCopyFacts | undefined)
     {
       title: `${piece} لكل يوم`,
       headlineAr: 'أناقة هادية لكل مشوار',
-      captionAr: [`للشغل والجامعة والخروج: ${piece} بيتلبس بسهولة ويفضل مظبوط طول اليوم.`, material && `الخامة: ${material}.`, 'اطلبي من الموقع أو على واتساب، وإحنا معاكي لحد ما يوصلك.'].filter(Boolean).join('\n'),
+      captionAr: [`للشغل والجامعة والخروج: ${piece} بيتلبس بسهولة ويفضل مظبوط طول اليوم.`, material && `الخامة: ${material}.`, `${ORDER_CTA}، وإحنا معاكي لحد ما يوصلك.`].filter(Boolean).join('\n'),
       captionEn: `For work, university and going out: ${product?.nameAr ?? 'this piece'}. Order from the store or on WhatsApp.`,
       hashtags: [tag, '#لبس_محتشم', '#حجاب_عملي', '#محجبات'],
       imagePrompt: 'Real catalogue photo of the piece, front and back.',
@@ -353,7 +354,7 @@ export function draftFromTemplate(
     : isCoffee
       ? ['اطلب على واتساب', 'Order on WhatsApp']
       : isFashion
-        ? ['اطلبي من الموقع أو على واتساب', 'Order from the store or on WhatsApp']
+        ? [ORDER_CTA, 'Order from the store or on WhatsApp']
         : ['راسلنا على واتساب', 'Message us on WhatsApp'];
   // Fashion: the reel opens on a hook from the library, then her desire, then the piece's facts.
   const opener = isFashion ? fashionHook(position, `${req.product?.nameAr ?? ''} ${req.product?.category ?? ''}`) : undefined;

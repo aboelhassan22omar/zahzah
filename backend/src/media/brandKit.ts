@@ -16,6 +16,7 @@ import { createPalette, type Palette, type Tone } from './artwork.js';
 import { parseHex } from './color.js';
 import type { FontWeight } from './fonts.js';
 import { cleanDisplayText, fitText } from './textLayout.js';
+import { ORDER_CTA } from './adRules.js';
 
 export interface BrandKit {
   /** Shown on the media: the Arabic name when there is one. */
@@ -63,11 +64,13 @@ export interface BrandAssets {
   /** Absolute paths of transparent PNG marks; aspect = width / height. */
   logo: { onDark?: string; onLight?: string; aspect: number };
   /** The brand's own shop. Promises are only printed when true. */
-  store?: { origin: string; cashOnDelivery: boolean; shipsToAllGovernorates: boolean };
+  store?: { origin: string; shipsToAllGovernorates: boolean };
   /** Call to action (website or WhatsApp; no phone call wording). */
   cta: string;
   /** True when the brand forbids background music in videos (voice-only reels). */
   noMusic: boolean;
+  /** The one Gemini TTS voice every reel of the brand is spoken in (a prebuilt voice name). */
+  voice?: string;
   /** Absolute path of the baked catalogue (catalog.json). */
   catalogFile?: string;
   /**
@@ -134,10 +137,11 @@ function readBrandAssets(slug: string): BrandAssets | null {
       aspect: Number(raw.logo?.aspect) > 0 ? Number(raw.logo.aspect) : 1,
     },
     store: store
-      ? { origin: store, cashOnDelivery: raw.store.cashOnDelivery === true, shipsToAllGovernorates: raw.store.shipsToAllGovernorates === true }
+      ? { origin: store, shipsToAllGovernorates: raw.store.shipsToAllGovernorates === true }
       : undefined,
-    cta: cleanDisplayText(raw.cta, 40) || 'اطلبي من الموقع أو على واتساب',
+    cta: cleanDisplayText(raw.cta, 48) || ORDER_CTA,
     noMusic: raw.noMusic === true || raw.vertical === 'modest-fashion',
+    voice: typeof raw.voice === 'string' && /^[A-Za-z]{2,30}$/.test(raw.voice.trim()) ? raw.voice.trim() : undefined,
     catalogFile: file(raw.catalog),
     adColours: Array.isArray(raw.adColours)
       ? raw.adColours.filter((name: unknown): name is string => typeof name === 'string' && name.trim() !== '').map((name: string) => name.trim())

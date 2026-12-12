@@ -13,6 +13,7 @@ import { buttonText, cleanDisplayText, fitText, isRtl, measureText } from '../me
 import { musicBedWav, wavSeconds } from '../media/musicBed.js';
 import { fashionPalette } from '../media/brandKit.js';
 import { reelVoiceover } from '../tts/ttsService.js';
+import { geminiEnabled } from '../ai/geminiClient.js';
 import { planStory, renderStoryReel, storyVoiceText, timeStory, voiceTempo, type StoryPlan } from './storyReel.js';
 import {
   defaultVoiceover,
@@ -35,6 +36,14 @@ import type {
 } from '../types/index.js';
 
 export { checkFfmpegAvailable } from '../media/ffmpeg.js';
+
+/** No voice could be made for a reel that must be spoken: the render waits for the next try. */
+export class VoiceUnavailableError extends Error {
+  constructor() {
+    super('no voice-over could be made (every free Gemini TTS model failed or is out of quota); the reel waits instead of going out mute');
+    this.name = 'VoiceUnavailableError';
+  }
+}
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
@@ -262,7 +271,7 @@ function buildFfmpegArgs(
       const delay = Math.round((audio.voiceDelay ?? 0.5) * 1000);
       chains.push(
         `[${bed}:a]aresample=48000,volume=0.5[bed]`,
-        `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.15[voice]`,
+        `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},volume=1.15[voice]`,
         `[bed][voice]amix=inputs=2:duration=first:normalize=0,afade=t=out:st=${Math.max(0, total - 0.6).toFixed(3)}:d=0.6[a]`
       );
     } else {
@@ -272,7 +281,7 @@ function buildFfmpegArgs(
     extraInputs.push('-i', audio.voice);
     const delay = Math.round((audio.voiceDelay ?? 0.35) * 1000);
     chains.push(
-      `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.95,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
+      `[${extra}:a]aresample=48000,aformat=channel_layouts=mono,pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.89:level=false,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
     );
   } else {
     extraInputs.push('-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo:d=${total.toFixed(3)}`);
@@ -418,17 +427,25 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
         copy: { hook: fashion.hook, desire: fashion.desire, voice: fashion.voice, tag: fashion.tag },
       })
     : undefined;
+  // A story reel speaks its own script (it carries the price and the call to action), so its
+  // captions and pictures follow what she says.
   const spoken = cleanDisplayText(
-    req.voiceoverText ||
-      (story ? storyVoiceText(story) : '') ||
+    (story ? storyVoiceText(story) : '') ||
+      req.voiceoverText ||
       (Array.isArray(req.scenes) ? req.scenes : []).map((scene) => String(scene?.voiceoverAr ?? '').trim()).filter(Boolean).join('، ') ||
       (fashion ? defaultVoiceover(fashion) : ''),
     600
   );
-  const voice = spoken ? await reelVoiceover(spoken) : undefined;
-  const voiceSec = voice ? wavSeconds(voice.wav) : 0;
+  // One take, one voice, the whole script (tts/ttsService.ts): never pieces, never two voices.
+  const voice = spoken ? await reelVoiceover(spoken, { voice: fashion?.kit.assets?.voice }) : undefined;
+  const voiceOnly = Boolean(fashion && (fashion.kit.assets?.noMusic ?? true));
+  if (fashion && voiceOnly && spoken && !voice && geminiEnabled()) {
+    // A voice-only brand's reel says the price and the call to action; a mute one does not ship.
+    throw new VoiceUnavailableError();
+  }
+  const voiceSec = voice ? voice.seconds : 0;
   const tempo = story ? voiceTempo(story, voiceSec) : 1;
-  const storySeconds = story ? timeStory(story, voiceSec / tempo) : undefined;
+  const storySeconds = story ? timeStory(story, voiceSec, 0.35, voice?.pauses ?? []) : undefined;
   if (storySeconds) {
     total = storySeconds.reduce((sum, value) => sum + value, 0);
     remotionProps.durationInFrames = Math.round(total * FPS);
@@ -446,7 +463,7 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
     remotionProps.durationInFrames = Math.round(total * FPS);
   }
   if (voiceSec > total) console.warn(`[video] The voice-over (${voiceSec.toFixed(1)} s) is longer than the reel; its end is cut.`);
-  const noMusic = Boolean(fashion && (fashion.kit.assets?.noMusic ?? true));
+  const noMusic = voiceOnly;
   try {
     await renderQueue(() =>
       withRenderDir(async (dir) => {
@@ -569,7 +586,7 @@ export async function buildShortVideo(req: VideoBuildRequest & ReelExtras): Prom
     notes:
       `Rendered a ${total.toFixed(1)} s 1080x1920 MP4 in ${((Date.now() - startedAt) / 1000).toFixed(1)} s ` +
       `(${fashion ? `${renderer === 'story' ? 'story reel' : 'slideshow'} of real photos of ${fashion.product.slug}` : photos.length > 0 ? 'supplied images' : 'drawn scenes'}, ` +
-      `${voice ? `voice-over (${voice.model}, ${voiceSec.toFixed(1)} s)${noMusic ? ', no music' : ' over a music bed'}` : noMusic ? 'silent (no music)' : 'music bed'}, ${storage} storage).`,
+      `${voice ? `voice-over (${voice.voice} on ${voice.model}, one take, ${voiceSec.toFixed(1)} s)${noMusic ? ', no music' : ' over a music bed'}` : noMusic ? 'silent (no music)' : 'music bed'}, ${storage} storage).`,
   });
 }
 

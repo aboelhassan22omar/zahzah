@@ -3,7 +3,7 @@
  * stage with drifting gold light, a small pill tag, a big two-line headline with one gold word, the
  * real piece in an arched frame that pops in and breathes, floating badges, and a caption bar whose
  * current word sits in a gold box. Scene by scene: hook -> desire -> the brand and the piece -> its
- * calm colours -> the fabric -> the real price -> «اطلبي على واتساب». 15 to 30 seconds.
+ * calm colours -> the fabric -> the real price, said out loud -> «اطلبي من الموقع أو ابعتيلنا على واتساب». One voice, one take.
  *
  * One FFmpeg process, no browser: the photo cards are RGBA stills moved and zoomed with expressions,
  * every word and shape is an animated libass event. It fits the backend's 768 MB container.
@@ -18,6 +18,7 @@ import { animPill, animShape, animText, glow, highlightWord, karaokeCaptions, wi
 import { colourCountLabel, type ProductFacts, type Shot } from '../media/productSource.js';
 import { cleanDisplayText, fitText } from '../media/textLayout.js';
 import { fashionHook } from '../claude/copyTemplates.js';
+import { spokenPrice, withoutPayment } from '../media/adRules.js';
 
 export const STORY_W = 1080;
 export const STORY_H = 1920;
@@ -52,8 +53,10 @@ export interface StoryScene {
   kind: SceneKind;
   /** The headline of the scene (none on reveal and cta). */
   headline?: string;
-  /** The spoken line, also the caption bar. */
+  /** The caption bar: what she says, as written on screen. */
   caption: string;
+  /** What she says when it is written differently on screen (the price in words). */
+  say?: string;
   /** Natural length in seconds. */
   seconds: number;
   shots: Shot[];
@@ -85,12 +88,12 @@ export function planStory(input: StoryReelInput): StoryPlan {
   const brand = input.kit.assets?.nameAr ?? input.kit.name;
   const library = fashionHook(input.seed, `${product.nameAr} ${product.category ?? ''}`);
   // A product name alone is no hook: the library opens instead, and the name comes with the reveal.
-  const given = clean(input.copy?.hook);
+  const given = clean(withoutPayment(input.copy?.hook ?? ''));
   const plain = (v: string) => v.replace(/[^\p{L}\p{N}]/gu, '');
   const hook = given && plain(given) !== plain(name) && plain(given) !== plain(product.nameAr) ? given : library.hook;
-  const desireText = clean(input.copy?.desire);
+  const desireText = clean(withoutPayment(input.copy?.desire ?? ''));
   const desire = desireText && desireText !== hook ? desireText : library.desire;
-  const voice = (input.copy?.voice ?? []).map((line) => clean(line, 120)).filter(Boolean);
+  const voice = (input.copy?.voice ?? []).map((line) => clean(withoutPayment(line), 120)).filter(Boolean);
   const material = clean(product.material ?? product.fabric, 50);
   const front = fronts(input.shots);
   const hero = front[0] ?? input.shots[0];
@@ -98,13 +101,14 @@ export function planStory(input: StoryReelInput): StoryPlan {
   const colourShots = front.slice(0, 4);
   const back = input.shots.find((shot) => shot.view === 'back');
   const price = product.priceEgp ? Math.round(product.priceEgp) : undefined;
-  const promises = promiseList(input.promises).filter((item) => item.icon !== 'quality');
   const cta = whatsappCta(input.cta, input.kit.assets?.cta);
 
+  // One flowing pitch in short spoken sentences (owner, 2026-12-12): hook, desire, the piece, its
+  // colours and fabric, the real price said out loud, and the call to action. Never payment.
   const scenes: StoryScene[] = [
     { kind: 'hook', headline: hook, caption: voice[0] || hook, seconds: 2.8, shots: [hero] },
     { kind: 'desire', headline: desire, caption: voice[1] || desire, seconds: 2.8, shots: [hero] },
-    { kind: 'reveal', caption: `${name} من ${brand}`, seconds: 3, shots: [] },
+    { kind: 'reveal', caption: `ده ${name} من ${brand}`, seconds: 3, shots: [] },
   ];
   if (colourShots.length >= 2) {
     scenes.push({
@@ -119,57 +123,117 @@ export function planStory(input: StoryReelInput): StoryPlan {
     scenes.push({
       kind: 'detail',
       headline: material || 'من الضهر',
-      caption: material || 'شوفيه من الضهر',
+      caption: material ? `خامته ${material}` : 'وشوفيه من الضهر',
       seconds: 2.8,
       shots: [hero, ...(back ? [back] : [])],
     });
   }
   if (price) {
-    const cod = promises.find((item) => item.icon === 'cash');
-    scenes.push({ kind: 'price', headline: 'السعر', caption: `سعره ${price} جنيه${cod ? ' والدفع عند الاستلام' : ''}`, seconds: 2.8, shots: [] });
+    scenes.push({ kind: 'price', headline: 'السعر', caption: `وسعره بـ${price} جنيه`, say: `وسعره ${spokenPrice(price)}`, seconds: 2.8, shots: [] });
   }
   scenes.push({ kind: 'cta', caption: cta, seconds: 3.2, shots: [] });
   return { tag: clean(input.copy?.tag, 40) || library.tag, chips: [...library.chips], scenes };
 }
 
-/** What she hears: the captions in order. */
+/** What a scene says out loud. */
+export const sceneSpeech = (scene: StoryScene): string => scene.say ?? scene.caption;
+
+/**
+ * The whole script, read in one take: one short sentence per scene, in order, ending on the call to
+ * action. Full stops between the scenes give her a breath there, which is where the scenes cut.
+ */
 export function storyVoiceText(plan: StoryPlan): string {
-  // Commas, not full stops: the voice keeps going like one spoken pitch instead of pausing per scene.
-  return plan.scenes.map((scene, i) => scene.caption.replace(/[.،!]+$/u, '') + (/[؟?]$/u.test(scene.caption) || i === plan.scenes.length - 1 ? '' : '،')).join(' ') + '.';
+  return plan.scenes
+    .map((scene) => {
+      const line = sceneSpeech(scene).trim().replace(/[.،!]+$/u, '');
+      return /[؟?]$/u.test(line) ? line : `${line}.`;
+    })
+    .join(' ');
 }
 
 /**
- * Keep the voice natural without rushing or distortion: allow at most a tiny 1.06x adjustment,
- * and let the scene durations expand to match the real voice length.
+ * Each scene cut on one of her breaths, in order, as close as possible to where its words should
+ * end (dynamic programming over breaths); a cut with no breath within 1.6 s keeps its estimate.
+ * Scenes stay at least 0.8 s long.
  */
-export function voiceTempo(plan: StoryPlan, voiceSec: number): number {
-  const natural = plan.scenes.reduce((sum, scene) => sum + scene.seconds, 0);
-  if (voiceSec <= 0) return 1;
-  return Math.min(1.06, Math.max(1, voiceSec / Math.max(1, natural + 2)));
+export function cutsOnBreaths(estimates: number[], breaths: number[]): number[] {
+  const MISS = 1.6;
+  const m = estimates.length;
+  const k = breaths.length;
+  // best[i][j]: cost of the first i cuts using only the first j breaths; how[i][j] remembers the choice.
+  const best = Array.from({ length: m + 1 }, () => new Array<number>(k + 1).fill(Infinity));
+  const how = Array.from({ length: m + 1 }, () => new Array<'skip' | 'take' | 'miss'>(k + 1).fill('miss'));
+  for (let j = 0; j <= k; j += 1) best[0][j] = 0;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 0; j <= k; j += 1) {
+      let cost = best[i - 1][j] + MISS;
+      let choice: 'skip' | 'take' | 'miss' = 'miss';
+      if (j > 0 && best[i][j - 1] < cost) {
+        cost = best[i][j - 1];
+        choice = 'skip';
+      }
+      if (j > 0) {
+        const distance = Math.abs(breaths[j - 1] - estimates[i - 1]);
+        if (distance < MISS && best[i - 1][j - 1] + distance < cost) {
+          cost = best[i - 1][j - 1] + distance;
+          choice = 'take';
+        }
+      }
+      best[i][j] = cost;
+      how[i][j] = choice;
+    }
+  }
+  const cuts = [...estimates];
+  for (let i = m, j = k; i > 0; ) {
+    const choice = how[i][j];
+    if (choice === 'skip') j -= 1;
+    else {
+      if (choice === 'take') cuts[i - 1] = breaths[j - 1];
+      i -= 1;
+      if (choice === 'take') j -= 1;
+    }
+  }
+  for (let i = 0; i < cuts.length; i += 1) cuts[i] = Math.max(cuts[i], (i ? cuts[i - 1] : 0) + 0.8);
+  return cuts;
 }
 
+/** The voice is never sped up or slowed down: her pace is the pace of the reel. Kept for callers. */
+export function voiceTempo(_plan: StoryPlan, _voiceSec: number): number {
+  return 1;
+}
+
+/** Seconds the call to action stays after her last word. */
+const CTA_HOLD = 1.3;
+
 /**
- * Scene lengths in whole frames. With a voice-over each scene gets at least its share of the speech
- * (by letters), so the captions follow her; the whole stays within 15 to 30 seconds.
+ * Scene lengths in whole frames. With a voice-over the scenes follow her single take: each cut sits
+ * on the breath nearest to where that scene's words end (by letters), so a picture changes between
+ * two sentences, never inside one; without breaths the letter estimate stands. The last scene holds
+ * the call to action after her last word. A reel is never shorter than 15 s, and is never cut short
+ * of her voice.
  */
-export function timeStory(plan: StoryPlan, voiceSec = 0, lead = 0.35): number[] {
-  const letters = plan.scenes.map((scene) => Math.max(6, [...scene.caption.replace(/\s/g, '')].length));
+export function timeStory(plan: StoryPlan, voiceSec = 0, lead = 0.35, pauses: number[] = []): number[] {
+  const letters = plan.scenes.map((scene) => Math.max(6, [...sceneSpeech(scene).replace(/[^\p{L}\p{N}]/gu, '')].length));
   const allLetters = letters.reduce((a, b) => a + b, 0);
+  const frame = (s: number) => Math.round(s * STORY_FPS) / STORY_FPS;
   if (voiceSec > 0) {
-    // Sync scene durations directly to the real spoken audio so captions and visuals never drift ahead or trail in silence.
-    const tail = 0.8;
-    const target = Math.min(STORY_MAX_SEC, Math.max(STORY_MIN_SEC, voiceSec + lead + tail));
-    const body = Math.max(1, target - lead - tail);
-    const seconds = plan.scenes.map((_, i) =>
-      (body * letters[i]) / allLetters + (i === 0 ? lead : 0) + (i === plan.scenes.length - 1 ? tail : 0)
-    );
-    return seconds.map((s) => Math.max(1.2, Math.round(s * STORY_FPS) / STORY_FPS));
+    // Where each scene's words end in her take (seconds into the voice), by letters.
+    const estimates: number[] = [];
+    let sum = 0;
+    for (let i = 0; i < plan.scenes.length - 1; i += 1) {
+      sum += letters[i];
+      estimates.push((voiceSec * sum) / allLetters);
+    }
+    const cuts = cutsOnBreaths(estimates, pauses.filter((p) => p > 0.6 && p < voiceSec - 0.6).sort((a, b) => a - b));
+    const end = Math.max(STORY_MIN_SEC, lead + voiceSec + CTA_HOLD);
+    const marks = [0, ...cuts.map((c) => frame(lead + c)), frame(end)];
+    return plan.scenes.map((_, i) => frame(marks[i + 1] - marks[i]));
   }
   let seconds = plan.scenes.map((scene) => scene.seconds);
   const total = seconds.reduce((a, b) => a + b, 0);
   const target = Math.min(STORY_MAX_SEC, Math.max(STORY_MIN_SEC, total));
   seconds = seconds.map((s) => (s * target) / total);
-  return seconds.map((s) => Math.round(s * STORY_FPS) / STORY_FPS);
+  return seconds.map(frame);
 }
 
 // ---------------------------------------------------------------- the pictures
@@ -330,7 +394,9 @@ export async function buildStory(
     const end = t + seconds[index];
     t = end;
     const span = { start, end };
-    karaokeCaptions(b.over, scene.caption, { start: start + 0.1, end: end - 0.05 }, caption);
+    // The last scene holds the call to action after her last word: the words follow her, not the hold.
+    const spokenEnd = scene.kind === 'cta' && seconds.length > 1 ? Math.max(start + 1.2, end - CTA_HOLD) : end - 0.05;
+    karaokeCaptions(b.over, scene.caption, { start: start + 0.1, end: spokenEnd }, caption);
     const light = (x: number, y: number, r: number, color: string, opacity: number) =>
       glow(b.under, x, y, r, r * 1.15, color, opacity, { ...span, drift: { dx: 0, dy: -40 } });
 
@@ -534,8 +600,8 @@ export function storyFfmpegArgs(params: {
       const delay = Math.round((params.voiceDelay ?? 0.35) * 1000);
       chains.push(
         `[${bed}:a]aresample=48000,volume=0.32[bed]`,
-        `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},volume=1.0[voice]`,
-        `[bed][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.9,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`
+        `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},volume=1.0[voice]`,
+        `[bed][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=false,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`
       );
     } else {
       chains.push(`[${bed}:a]aresample=48000,afade=t=out:st=${Math.max(0, total - 0.7).toFixed(3)}:d=0.7[a]`);
@@ -545,7 +611,7 @@ export function storyFfmpegArgs(params: {
     inputs.push('-i', params.voice);
     const delay = Math.round((params.voiceDelay ?? 0.35) * 1000);
     chains.push(
-      `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=c0|c1=c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.95,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
+      `[${next}:a]aresample=48000,aformat=channel_layouts=mono,${params.voiceTempo && params.voiceTempo > 1.01 ? `atempo=${params.voiceTempo.toFixed(3)},` : ''}pan=stereo|c0=0.7071*c0|c1=0.7071*c0,adelay=${delay}|${delay},apad=whole_dur=${total.toFixed(3)},alimiter=limit=0.89:level=false,afade=t=out:st=${Math.max(0, total - 0.4).toFixed(3)}:d=0.4[a]`
     );
   } else {
     // Silent stereo track when neither music nor voice is used (valid AAC for social platforms).

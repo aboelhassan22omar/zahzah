@@ -13,6 +13,7 @@ import { composeStill, type Box, type LogoLayer, type PhotoLayer, type StillSpec
 import type { FontWeight } from './fonts.js';
 import type { AspectRatio } from './poster.js';
 import { colourCountLabel, priceLabel, type ProductFacts, type Shot } from './productSource.js';
+import { ORDER_CTA, mentionsPayment, withoutPayment } from './adRules.js';
 import { cleanDisplayText, fitText, measureText, type FittedText } from './textLayout.js';
 
 export type FashionLayout = 'window' | 'colours' | 'trust' | 'offer' | 'hook';
@@ -26,8 +27,8 @@ const CANVAS: Record<AspectRatio, { width: number; height: number }> = {
   '16:9': { width: 1920, height: 1080 },
 };
 
+/** What the store confirms. Never a payment method (owner, 2026-12-12): ads do not mention payment. */
 export interface Promises {
-  cashOnDelivery: boolean;
   shipsToAllGovernorates: boolean;
 }
 
@@ -47,7 +48,7 @@ export interface FashionPosterInput {
 export function layoutFits(layout: FashionLayout, product: ProductFacts, shots: Shot[], promises?: Promises): boolean {
   if (shots.length === 0) return false;
   if (layout === 'colours') return distinctColourShots(shots).length >= 3;
-  if (layout === 'trust') return Boolean(promises?.cashOnDelivery && promises.shipsToAllGovernorates);
+  if (layout === 'trust') return Boolean(promises?.shipsToAllGovernorates);
   if (layout === 'offer') return Boolean(product.priceEgp);
   return true;
 }
@@ -290,9 +291,12 @@ function frame(ctx: Ctx, aspect: AspectRatio): { top: number; bottom: number; si
 const landscape = (aspect: AspectRatio) => aspect === '1:1' || aspect === '16:9';
 
 /** Website or WhatsApp ordering only (owner): phone call words are rejected and replaced. */
-export function whatsappCta(cta: string | undefined, fallback = 'اطلبي من الموقع أو على واتساب'): string {
-  const text = cleanDisplayText(cta, 36);
-  return text && /(واتساب|الموقع)/.test(text) && !/كلم|اتصل|كال|تليفون|رن/.test(text) ? text : fallback;
+export function whatsappCta(cta: string | undefined, fallback = ORDER_CTA): string {
+  const text = cleanDisplayText(cta, 48);
+  // One call to action everywhere (owner, 2026-12-12): the brand's own line wins over a post's older wording.
+  const usable = (value: string) => /واتساب/.test(value) && /الموقع/.test(value) && !/كلم|اتصل|كال|تليفون|رن/.test(value) && !mentionsPayment(value);
+  if (usable(fallback)) return fallback;
+  return text && usable(text) ? text : ORDER_CTA;
 }
 
 function ctaText(input: FashionPosterInput): string {
@@ -478,7 +482,7 @@ function coloursLayout(ctx: Ctx, input: FashionPosterInput): void {
   stack(ctx, items, f.top, f.bottom);
 }
 
-type Icon = 'quality' | 'shipping' | 'cash';
+type Icon = 'quality' | 'shipping';
 
 /** Line-art icons in gold, drawn as shapes, about `s` px across. */
 function drawIcon(doc: AssDocument, icon: Icon, cx: number, cy: number, s: number, gold: string, ground: string): void {
@@ -502,19 +506,12 @@ function drawIcon(doc: AssDocument, icon: Icon, cx: number, cy: number, s: numbe
     }
     return;
   }
-  // Cash: a banknote.
-  doc.shape(roundRect(cx - 0.5 * s, cy - 0.3 * s, s, 0.6 * s, 0.06 * s), { fill: gold });
-  doc.shape(roundRect(cx - 0.42 * s, cy - 0.22 * s, 0.84 * s, 0.44 * s, 0.04 * s), { fill: ground });
-  doc.shape(ellipse(cx, cy, 0.14 * s), { fill: gold });
-  doc.shape(ellipse(cx - 0.3 * s, cy, 0.04 * s), { fill: gold });
-  doc.shape(ellipse(cx + 0.3 * s, cy, 0.04 * s), { fill: gold });
 }
 
 /** The promises the store confirms; quality is the brand's own word about its pieces. */
 export function promiseList(promises: Promises | undefined): Array<{ icon: Icon; text: string }> {
   const list: Array<{ icon: Icon; text: string }> = [{ icon: 'quality', text: 'جودة عالية' }];
   if (promises?.shipsToAllGovernorates) list.push({ icon: 'shipping', text: 'الشحن لكل المحافظات' });
-  if (promises?.cashOnDelivery) list.push({ icon: 'cash', text: 'الدفع عند الاستلام' });
   return list;
 }
 
@@ -674,8 +671,7 @@ function factPills(input: FashionPosterInput): string[] {
   const material = cleanDisplayText(product.material ?? product.fabric, 40);
   if (material) facts.push(material);
   if (product.colourCount > 1) facts.push(`متوفر بـ${colourCountLabel(product.colourCount)}`);
-  if (input.promises?.cashOnDelivery) facts.push('الدفع عند الاستلام');
-  else if (input.promises?.shipsToAllGovernorates) facts.push('الشحن لكل المحافظات');
+  if (input.promises?.shipsToAllGovernorates) facts.push('الشحن لكل المحافظات');
   return facts.slice(0, 3);
 }
 
@@ -729,7 +725,7 @@ function offerLayout(ctx: Ctx, input: FashionPosterInput): void {
       if (shown.length) pillColumn(c, shown, colCx, y, colW, pillH, raised, p.paper, p.goldSoft, p.goldSoft);
     },
   };
-  const promises = promiseList(input.promises).filter((item) => item.icon !== 'quality').map((item) => item.text);
+  const promises = promiseList(input.promises).filter((item) => item.icon !== 'quality').map((item) => item.text).filter((text) => !facts.includes(text));
   const items: Item[] = [
     lockupItem(ctx, cx, tall ? 72 : wide ? 44 : 54, true, false),
     // Plex Bold: the punch of an ad headline; Amiri stays for names.
@@ -833,7 +829,9 @@ export interface PosterPlan {
 }
 
 /** Everything about the poster except the pixels: used by the renderer and by the layout tests. */
-export function planFashionPoster(input: FashionPosterInput): PosterPlan {
+export function planFashionPoster(given: FashionPosterInput): PosterPlan {
+  // Payment is never printed on an ad (owner, 2026-12-12), whatever the copy says.
+  const input = given.headline ? { ...given, headline: withoutPayment(given.headline) } : given;
   const layout = layoutFits(input.layout, input.product, input.shots, input.promises) ? input.layout : 'window';
   const ctx = newCtx(input);
   if (layout === 'colours') coloursLayout(ctx, input);

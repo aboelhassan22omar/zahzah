@@ -19,7 +19,9 @@ test('plan: 7 days of two posts and a reel (14 posts + 7 reels), deterministic b
   const plan = parsePlan(fs.readFileSync(path.join(config.brainDir, 'dar-al-amira.plan.json'), 'utf8'));
   assert.equal(plan.length, 7);
   assert.ok(plan.every((d) => d.posts.length === 2 && d.reel && d.reel.scenes.length >= 2));
-  assert.ok(plan.every((d) => [...d.posts, d.reel!].every((i) => i.caption.includes('واتساب') && !/اتصل|كلمينا/.test(i.caption))));
+  assert.ok(plan.every((d) => [...d.posts, d.reel!].every((i) => i.caption.includes('اطلبي من الموقع أو ابعتيلنا على واتساب') && !/اتصل|كلمينا/.test(i.caption))));
+  // Payment is never mentioned (owner, 2026-12-12): the shop takes cash on delivery and online payment.
+  assert.ok(plan.every((d) => [...d.posts, d.reel!].every((i) => !/الدفع|الاستلام|كاش/.test(JSON.stringify(i)))));
   // Prices as in the store (catalog.json is in piasters, like /v1/products).
   const catalog = JSON.parse(fs.readFileSync(new URL('../../assets/brands/dar-al-amira/catalog/catalog.json', import.meta.url), 'utf8')).products;
   const price = new Map(catalog.map((p: { slug: string; price: number }) => [p.slug, p.price / 100]));

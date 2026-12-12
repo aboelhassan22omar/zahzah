@@ -1,12 +1,13 @@
 import { getPool, query } from '../db/pool.js';
 import { generateBrandImage } from '../gemini/geminiImageService.js';
 import type { CopyGenerationResponse } from '../types/index.js';
-import { buildShortVideo } from '../video/videoBuilderService.js';
+import { buildShortVideo, VoiceUnavailableError } from '../video/videoBuilderService.js';
 import { insertNotification } from './mutations.js';
 import { productPhotosFor } from './library.js';
 import { brandKitFor, isFashionKit, storeOrigin, type BrandKit } from '../media/brandKit.js';
 import { chooseLayout, layoutFits, type FashionLayout, type Promises } from '../media/fashionPoster.js';
 import { mediaPath } from '../media/mediaFiles.js';
+import { ORDER_CTA, withoutPayment } from '../media/adRules.js';
 import {
   adColoursOnly,
   bakedCatalog,
@@ -34,7 +35,6 @@ async function confirmedPromises(kit: BrandKit, origin: string | undefined): Pro
   if (!own) return undefined;
   const live = await storePromises(origin);
   return {
-    cashOnDelivery: own.cashOnDelivery && (live?.cashOnDelivery ?? true),
     shipsToAllGovernorates: own.shipsToAllGovernorates && (live?.shipsToAllGovernorates ?? true),
   };
 }
@@ -88,10 +88,36 @@ export function layoutForPost(seed: number, product: ProductFacts, shots: Shot[]
 }
 
 /**
- * The look of fashion posts and reels changed (2026-12-12: ad posters, story reels). Waiting posts
- * of fashion projects that still carry an older picture or video are drawn again, once per version.
+ * The look or the wording of fashion posts and reels changed. Waiting posts of fashion projects that
+ * still carry an older picture or video are drawn again, once per version.
+ * v5 (owner, 2026-12-12): every reel says the real price and ends on «اطلبي من الموقع أو ابعتيلنا على
+ * واتساب» in one take of one voice; payment is never mentioned. The waiting captions lose their
+ * payment lines and take the new call to action too.
  */
-const RENDERER_VERSION = 'fashion-media-v4-2026-12-12';
+const RENDERER_VERSION = 'fashion-media-v5-2026-12-12-voice-price-cta';
+const OLD_CTA = /اطلبي(?:ه|ها)? (?:دلوقتي )?من الموقع أو على واتساب/gu;
+
+/** A fashion caption as it may go out now: no payment, the one call to action. */
+export function currentFashionCaption(caption: string): string {
+  return withoutPayment(caption).replace(OLD_CTA, ORDER_CTA);
+}
+
+/** Fashion copy as it may go out: caption, call to action and every reel line without payment. */
+export function fashionAdCopy<T extends CopyGenerationResponse>(copy: T): T {
+  const line = (value: string | undefined) => (value ? withoutPayment(value) : value);
+  return {
+    ...copy,
+    captionAr: currentFashionCaption(copy.captionAr),
+    headlineAr: line(copy.headlineAr) ?? copy.headlineAr,
+    ctaText: ORDER_CTA,
+    videoScriptScenes: (copy.videoScriptScenes ?? []).map((scene) => ({
+      ...scene,
+      overlayTextAr: line(scene.overlayTextAr) ?? '',
+      ...(scene.voiceoverAr ? { voiceoverAr: line(scene.voiceoverAr) } : {}),
+      visualDescription: line(scene.visualDescription) ?? '',
+    })),
+  };
+}
 
 async function redrawOutdatedFashionMedia(): Promise<void> {
   const [{ done }] = await query(`SELECT EXISTS (SELECT 1 FROM data_migrations WHERE id = $1) AS done`, [RENDERER_VERSION]);
@@ -99,6 +125,19 @@ async function redrawOutdatedFashionMedia(): Promise<void> {
   const projects = await query(`SELECT id, slug, COALESCE(NULLIF(name_ar, ''), name) AS name, industry FROM projects`);
   const fashion = projects.filter((p) => isFashionKit(brandKitFor({ slug: p.slug, name: p.name, industry: p.industry ?? undefined }))).map((p) => p.id);
   if (fashion.length > 0) {
+    const waiting = await query(
+      `SELECT id, caption, cta_text FROM content_posts WHERE project_id = ANY($1::uuid[]) AND status <> 'published'`,
+      [fashion]
+    );
+    let reworded = 0;
+    for (const post of waiting) {
+      const caption = currentFashionCaption(String(post.caption ?? ''));
+      const cta = post.cta_text == null ? null : withoutPayment(String(post.cta_text)).replace(OLD_CTA, ORDER_CTA) || ORDER_CTA;
+      if (caption === post.caption && cta === post.cta_text) continue;
+      await query(`UPDATE content_posts SET caption = $2, cta_text = $3 WHERE id = $1 AND status <> 'published'`, [post.id, caption, cta]);
+      reworded += 1;
+    }
+    if (reworded) console.log(`[media] ${reworded} waiting fashion posts: payment wording removed, new call to action`);
     const cleared = await query(
       `UPDATE content_posts SET asset_url = NULL
        WHERE project_id = ANY($1::uuid[]) AND status <> 'published' AND asset_url IS NOT NULL RETURNING id`,
@@ -137,6 +176,20 @@ export function queueRender(postId: string, copy?: CopyGenerationResponse): void
     .then(() => renderPost(postId, copy))
     .catch((err) => console.error(`[media] render of post ${postId} failed:`, err))
     .finally(() => queued.delete(postId));
+}
+
+const voiceNotified = new Set<string>();
+let voiceRetry: NodeJS.Timeout | undefined;
+const VOICE_RETRY_MS = 3 * 60 * 60_000;
+
+/** The free TTS quota comes back: reels that had no voice are drawn again in a few hours. */
+function retryVoicelessReelsLater(): void {
+  if (voiceRetry) return;
+  voiceRetry = setTimeout(() => {
+    voiceRetry = undefined;
+    void renderMissingAssets().catch((err) => console.error('[media] voice retry:', err));
+  }, VOICE_RETRY_MS);
+  voiceRetry.unref();
 }
 
 async function renderPost(postId: string, copy?: CopyGenerationResponse): Promise<void> {
@@ -183,6 +236,7 @@ async function renderPost(postId: string, copy?: CopyGenerationResponse): Promis
   });
   let assetUrl = '';
   let durationSeconds: number | null = null;
+  let waitsForVoice = false;
   try {
     if (isVideo) {
       const video = await buildShortVideo({
@@ -236,7 +290,13 @@ async function renderPost(postId: string, copy?: CopyGenerationResponse): Promis
       assetUrl = image.jpegPublicUrl || image.publicUrl;
     }
   } catch (err) {
-    console.error(`[media] post ${postId}:`, err);
+    if (err instanceof VoiceUnavailableError) {
+      waitsForVoice = true;
+      console.warn(`[media] post ${postId}: ${err.message}`);
+      retryVoicelessReelsLater();
+    } else {
+      console.error(`[media] post ${postId}:`, err);
+    }
   }
 
   if (assetUrl) {
@@ -249,13 +309,20 @@ async function renderPost(postId: string, copy?: CopyGenerationResponse): Promis
     return;
   }
   const kind = isVideo ? { en: 'video', ar: 'الفيديو' } : { en: 'image', ar: 'الصورة' };
+  // A reel waiting for its voice is tried again on its own; the owner hears about it once.
+  if (waitsForVoice && voiceNotified.has(postId)) return;
+  if (waitsForVoice) voiceNotified.add(postId);
   await insertNotification(getPool(), {
     projectId: post.project_id,
     type: 'content_regenerated',
     title: `No ${kind.en} yet: ${post.title.slice(0, 60)}`,
     titleAr: `لم يتم إنشاء ${kind.ar}: ${post.title.slice(0, 60)}`,
-    message: `The text is saved, but the ${kind.en} could not be created. Approve or regenerate the post to try again.`,
-    messageAr: `النص محفوظ، لكن تعذر إنشاء ${kind.ar}. اعتمد المنشور أو أعد توليده للمحاولة مرة أخرى.`,
+    message: waitsForVoice
+      ? 'The text is saved. The free voice-over quota is used up for now, so the reel is not sent out mute: it is made again automatically in a few hours.'
+      : `The text is saved, but the ${kind.en} could not be created. Approve or regenerate the post to try again.`,
+    messageAr: waitsForVoice
+      ? 'النص محفوظ. حصة الصوت المجانية خلصت مؤقتاً، فالفيديو مش هيتنشر من غير صوت: هيتعمل تاني تلقائياً بعد كام ساعة.'
+      : `النص محفوظ، لكن تعذر إنشاء ${kind.ar}. اعتمد المنشور أو أعد توليده للمحاولة مرة أخرى.`,
     targetTab: 'content-monitor',
   });
 }

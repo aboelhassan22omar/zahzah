@@ -6,7 +6,8 @@ import { normalizeHashtags } from '../routes/validate.js';
 import type { CopyGenerationResponse, UpcomingSeason, VideoScriptScene } from '../types/index.js';
 import { countReadyDays, mapProject } from './bootstrap.js';
 import type { Platform, Project } from './domain.js';
-import { queueRender, type CopyWithProduct } from './media.js';
+import { fashionAdCopy, queueRender, type CopyWithProduct } from './media.js';
+import { ORDER_CTA } from '../media/adRules.js';
 import { planDayFor, type PlanItem } from '../brain/ownerFiles.js';
 import { brandKitFor, isFashionKit } from '../media/brandKit.js';
 import { copyFacts, findProductIn, productCatalog, type ProductCopyFacts, type ProductFacts } from '../media/productSource.js';
@@ -255,7 +256,7 @@ function plannedCopy(project: Project, slot: Slot, item: PlanItem, products: Pro
     hashtags: item.hashtags,
     imagePrompt: '',
     videoScriptScenes: scenes,
-    ctaText: 'اطلبي من الموقع أو على واتساب',
+    ctaText: ORDER_CTA,
     product: copyFacts(piece),
   };
 }
@@ -294,6 +295,8 @@ async function fillDay(project: Project, day: string): Promise<string[]> {
     copies.push(copy);
   }
 
+  // Fashion ads never mention payment and all end on the one call to action (owner, 2026-12-12).
+  if (products.length) copies.splice(0, copies.length, ...copies.map(fashionAdCopy));
   const ids = await withTransaction(async (tx) => {
     const created: string[] = [];
     for (const [i, slot] of slots.entries()) {
@@ -362,6 +365,7 @@ export async function regeneratePost(postId: string, feedback: string | undefine
     for (let attempt = 0; attempt < MAX_VARIANT_ATTEMPTS && used.includes(copy.title); attempt += 1) {
       copy = await regenerateSocialPostCopy({ ...request, originalTitle: copy.title });
     }
+    if (products.length) copy = fashionAdCopy(copy);
     const c = copyColumns(copy, isVideo);
     const kind = isVideo ? { en: 'short video', ar: 'الفيديو' } : { en: 'image post', ar: 'البوست' };
 

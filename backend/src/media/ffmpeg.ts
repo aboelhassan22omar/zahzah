@@ -41,25 +41,31 @@ export class FfmpegError extends Error {
 export interface RunOptions {
   cwd?: string;
   timeoutMs?: number;
+  /** "info" keeps what filters print (loudnorm, silencedetect); the promise then resolves with it. */
+  log?: 'error' | 'info';
 }
 
-/** Runs ffmpeg without a shell. Rejects with the tail of stderr on failure. */
-export function runFfmpeg(args: string[], options: RunOptions = {}): Promise<void> {
+/** Runs ffmpeg without a shell. Rejects with the tail of stderr on failure; resolves with stderr when log is "info". */
+export function runFfmpeg(args: string[], options: RunOptions = {}): Promise<string> {
   const timeoutMs = options.timeoutMs ?? 30_000;
+  const info = options.log === 'info';
   return new Promise((resolve, reject) => {
     const child = spawn(
       config.ffmpegPath,
-      ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args],
+      ['-hide_banner', '-loglevel', info ? 'info' : 'error', '-nostats', '-nostdin', '-y', ...args],
       { cwd: options.cwd, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }
     );
     let stderr = '';
+    let full = '';
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGKILL');
     }, timeoutMs);
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString('utf8')).slice(-2000);
+      const text = chunk.toString('utf8');
+      stderr = (stderr + text).slice(-2000);
+      if (info && full.length < 2_000_000) full += text;
     });
     child.on('error', (error) => {
       clearTimeout(timer);
@@ -69,7 +75,7 @@ export function runFfmpeg(args: string[], options: RunOptions = {}): Promise<voi
       clearTimeout(timer);
       if (timedOut) reject(new FfmpegError(`ffmpeg timed out after ${timeoutMs} ms`));
       else if (code !== 0) reject(new FfmpegError(`ffmpeg exited with ${code}: ${stderr.trim()}`));
-      else resolve();
+      else resolve(full);
     });
   });
 }

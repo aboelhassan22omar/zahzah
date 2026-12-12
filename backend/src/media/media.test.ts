@@ -14,6 +14,7 @@ import { bakedCatalog, chooseProduct, colourCountLabel, findProductIn, onStoreSi
 import { draftFromTemplate } from '../claude/copyTemplates.js';
 import { inventsPrice } from '../claude/pricing.js';
 import { copyFacts } from './productSource.js';
+import { egyptianNumber, mentionsPayment, ORDER_CTA, spokenPrice, withoutPayment } from './adRules.js';
 
 const amira = brandKitFor({ slug: 'dar-al-amira', name: 'دار الأميرة للحجاب والنقاب', color: '#6b1e3a' });
 
@@ -77,7 +78,7 @@ test('baked catalogue: real prices and only clean studio pictures', () => {
 test('every layout fits every canvas: inside the margins, nothing overlaps', async () => {
   const product = catalog.find((p) => p.slug === 'khimar-french-mudarraj')!;
   const shots = await productShots({ product, libraryPhotos: [] }, undefined, 9);
-  const promises = { cashOnDelivery: true, shipsToAllGovernorates: true };
+  const promises = { shipsToAllGovernorates: true };
   const sizes: Record<string, [number, number]> = { '4:5': [1080, 1350], '1:1': [1080, 1080], '9:16': [1080, 1920], '16:9': [1920, 1080] };
   for (const layout of FASHION_LAYOUTS) {
     for (const [aspect, [W, H]] of Object.entries(sizes)) {
@@ -109,7 +110,7 @@ test('layouts need what they show', () => {
   const shot = [{ path: 'x.jpg', view: 'front' as const, colour: 'أسود' }];
   assert.notEqual(chooseLayout(1, single, shot, undefined), 'colours', 'one colour: no colour grid');
   assert.notEqual(chooseLayout(2, single, shot, undefined), 'trust', 'no confirmed promises: no trust card');
-  assert.equal(chooseLayout(2, single, shot, { cashOnDelivery: true, shipsToAllGovernorates: true }), 'trust');
+  assert.equal(chooseLayout(2, single, shot, { shipsToAllGovernorates: true }), 'trust');
   assert.ok(planGrid(6, 936, 870, 50, 22, 24));
   assert.equal(planGrid(2, 936, 870, 50, 22, 24), undefined);
 });
@@ -147,17 +148,22 @@ test('store pictures only from the store itself', () => {
 
 test('Website or WhatsApp is the call to action, no music on fashion reels, and copy speaks to women', () => {
   assert.equal(amira.assets?.noMusic, true);
-  assert.equal(whatsappCta('كلمنا دلوقتي'), 'اطلبي من الموقع أو على واتساب');
-  assert.equal(whatsappCta('اتصلي بينا'), 'اطلبي من الموقع أو على واتساب');
-  assert.equal(whatsappCta('اطلبي من الموقع أو على واتساب'), 'اطلبي من الموقع أو على واتساب');
-  assert.equal(whatsappCta('اطلبي على واتساب'), 'اطلبي على واتساب');
-  assert.equal(whatsappCta('اطلبي من الموقع'), 'اطلبي من الموقع');
+  assert.equal(amira.assets?.cta, ORDER_CTA);
+  assert.equal(ORDER_CTA, 'اطلبي من الموقع أو ابعتيلنا على واتساب');
+  // One call to action everywhere: older or other wordings give way to it.
+  assert.equal(whatsappCta('كلمنا دلوقتي'), ORDER_CTA);
+  assert.equal(whatsappCta('اتصلي بينا'), ORDER_CTA);
+  assert.equal(whatsappCta('اطلبي من الموقع أو على واتساب'), ORDER_CTA);
+  assert.equal(whatsappCta('اطلبي على واتساب'), ORDER_CTA);
+  assert.equal(whatsappCta('اطلبي من الموقع أو على واتساب والدفع عند الاستلام', 'x'), ORDER_CTA);
+  assert.equal(whatsappCta(undefined, amira.assets?.cta), ORDER_CTA);
   const product = copyFacts(catalog.find((p) => p.slug === 'khimar-french-mudarraj')!);
   for (let i = 0; i < 3; i += 1) {
     const draft = draftFromTemplate({ projectSlug: 'dar-al-amira', projectNameAr: 'دار الأميرة', industry: 'حجاب ونقاب', product });
     const all = JSON.stringify(draft);
-    assert.equal(draft.ctaText, 'اطلبي من الموقع أو على واتساب');
+    assert.equal(draft.ctaText, ORDER_CTA);
     assert.doesNotMatch(all, /كلمنا|تكلمنا|اتصل/);
+    assert.equal(mentionsPayment(all), false, 'no payment wording');
     assert.ok(all.includes('الخمار الفرنسي المدرج'), 'names the real piece');
     assert.equal(inventsPrice(all, '430 جنيه'), false, 'only the real price');
   }
@@ -188,4 +194,100 @@ test('ads show only calm colours, in the brand order, and keep the real colour c
   const triangular = products.find((p) => p.slug === 'khimar-triangular-set');
   assert.equal(triangular?.colours[0]?.nameAr, 'بني');
   assert.equal(triangular?.colourCount, 13);
+});
+
+// ---------------------------------------------------------------- owner, 2026-12-12: price, call to action, never payment
+
+test('payment wording is caught and taken out, nothing else', () => {
+  for (const text of ['الدفع عند الاستلام', 'والدفع عند الاستلام', 'كاش عند الاستلام', 'Cash on delivery', 'COD available', 'ادفعي كاش']) {
+    assert.ok(mentionsPayment(text), text);
+  }
+  for (const text of ['كشمير', 'الكاشير', 'cashmere', 'اطلبي من الموقع أو ابعتيلنا على واتساب', 'الشحن لكل المحافظات']) {
+    assert.equal(mentionsPayment(text), false, text);
+  }
+  assert.equal(withoutPayment('الشحن لكل المحافظات والدفع عند الاستلام.'), 'الشحن لكل المحافظات.');
+  assert.equal(withoutPayment('الدفع عند الاستلام والشحن لكل المحافظات. اطلبي'), 'الشحن لكل المحافظات. اطلبي');
+  assert.equal(withoutPayment('السعر: 350 جنيه.\nالدفع عند الاستلام والشحن لكل محافظات مصر.\n\nاطلبي'), 'السعر: 350 جنيه.\nالشحن لكل محافظات مصر.\n\nاطلبي');
+  assert.equal(withoutPayment('سعره 350 جنيه والدفع عند الاستلام'), 'سعره 350 جنيه');
+  assert.equal(withoutPayment('وسعره 350. ادفعي كاش لما يوصلك. اطلبي'), 'وسعره 350. اطلبي');
+});
+
+test('the price is said the Egyptian way', () => {
+  assert.equal(egyptianNumber(350), 'تلتمية وخمسين');
+  assert.equal(egyptianNumber(270), 'ميتين وسبعين');
+  assert.equal(egyptianNumber(1200), 'ألف وميتين');
+  assert.equal(egyptianNumber(15), 'خمستاشر');
+  assert.equal(spokenPrice(430), 'بربعمية وتلاتين جنيه');
+});
+
+test('the brand plan has no payment wording and ends every caption on the call to action', () => {
+  const plan = fs.readFileSync(new URL('../../../brain/dar-al-amira.plan.json', import.meta.url), 'utf8');
+  assert.equal(mentionsPayment(plan), false);
+  const brand = fs.readFileSync(new URL('../../assets/brands/dar-al-amira/brand.json', import.meta.url), 'utf8');
+  assert.equal(mentionsPayment(JSON.parse(brand).cta), false);
+  assert.ok(!('cashOnDelivery' in JSON.parse(brand).store), 'brand.json promises no payment');
+});
+
+test('a poster never prints payment, even when the copy says it', async () => {
+  const product = catalog.find((p) => p.slug === 'khimar-malaysian-set')!;
+  const shots = await productShots({ product, libraryPhotos: [] }, undefined, 9);
+  const promises = { shipsToAllGovernorates: true, cashOnDelivery: true } as never;
+  for (const layout of FASHION_LAYOUTS) {
+    for (const aspect of ['4:5', '1:1', '9:16'] as AspectRatio[]) {
+      const plan = planFashionPoster({ layout, aspectRatio: aspect, kit: amira, product, shots, promises, headline: 'طلّة هادية والدفع عند الاستلام', cta: 'اطلبي والدفع عند الاستلام' });
+      const printed = `${plan.spec.under?.toString() ?? ''}\n${plan.spec.over.toString()}`;
+      assert.equal(mentionsPayment(printed), false, `${layout} ${aspect} prints payment`);
+    }
+  }
+  // The guard itself would catch it.
+  assert.ok(mentionsPayment('Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,الدفع عند الاستلام'));
+});
+
+test('a reel says the real price and ends on the call to action, in one script with no payment', async () => {
+  const { planStory, storyVoiceText, timeStory, buildStory, sceneSpeech } = await import('../video/storyReel.js');
+  const product = catalog.find((p) => p.slug === 'khimar-malaysian-set')!;
+  const shots = await productShots({ product, libraryPhotos: [] }, undefined, 5);
+  const promises = { shipsToAllGovernorates: true, cashOnDelivery: true } as never;
+  const plan = planStory({
+    kit: amira, product, shots, promises, seed: 3,
+    copy: { hook: 'دوّرتي كتير على طلّة هادية؟', voice: ['دوّرتي كتير على طلّة هادية؟', 'الشحن لكل المحافظات والدفع عند الاستلام'] },
+  });
+  const script = storyVoiceText(plan);
+  assert.equal(mentionsPayment(script), false, script);
+  assert.ok(script.includes(`وسعره ${spokenPrice(350)}`), script);
+  assert.ok(script.trim().endsWith(`${ORDER_CTA}.`), script);
+  const price = plan.scenes.find((s) => s.kind === 'price')!;
+  assert.equal(price.caption, 'وسعره بـ350 جنيه');
+  assert.equal(plan.scenes.at(-1)!.caption, ORDER_CTA);
+  for (const scene of plan.scenes) assert.equal(mentionsPayment(`${scene.headline ?? ''} ${scene.caption} ${sceneSpeech(scene)}`), false);
+
+  // Timed to her one take: cuts land on her breaths, the reel outlasts her voice, nothing is cut off.
+  const voiceSec = 17.5;
+  // Her breaths near (not at) where each scene's words should end, plus one stray breath.
+  const estimate = timeStory(plan, voiceSec, 0, []).slice(0, -1);
+  const pauses = [1.0, ...estimate.map((_, i) => estimate.slice(0, i + 1).reduce((a, b) => a + b, 0) + (i % 2 ? 0.45 : -0.4))];
+  const seconds = timeStory(plan, voiceSec, 0.35, pauses);
+  assert.equal(seconds.length, plan.scenes.length);
+  const total = seconds.reduce((a, b) => a + b, 0);
+  assert.ok(total >= voiceSec + 0.35 + 1, `the reel (${total}) holds her whole voice`);
+  let at = 0;
+  for (const s of seconds.slice(0, -1)) {
+    at += s;
+    assert.ok(pauses.some((p) => Math.abs(p + 0.35 - at) < 0.05), `cut at ${at.toFixed(2)} s is on a breath`);
+  }
+  const build = await buildStory({ kit: amira, product, shots, promises, seed: 3 }, plan, seconds, async (name) => ({ file: `${name}.png`, w: 10, h: 10 }));
+  const printed = `${build.under.toString()}\n${build.over.toString()}`;
+  assert.equal(mentionsPayment(printed), false, 'the reel prints no payment');
+  assert.ok(printed.includes('350'), 'the real price is on screen');
+});
+
+test('the reel voice: one take checked whole, breaths found, a cut-off take refused', async () => {
+  const { holdsWholeScript, parsePauses, REEL_VOICE, FALLBACK_TTS_MODELS } = await import('../tts/ttsService.js');
+  const script = 'دوّرتي كتير على طلّة هادية؟ ده الطقم الماليزي شريطة من دار الأميرة. وسعره بتلتمية وخمسين جنيه. اطلبي من الموقع أو ابعتيلنا على واتساب.';
+  assert.equal(holdsWholeScript(script, 9), true);
+  assert.equal(holdsWholeScript(script, 2), false, 'a take that stopped part way is not used');
+  assert.equal(holdsWholeScript(script, 40), false, 'a take that also read the style direction is not used');
+  assert.deepEqual(parsePauses('[silencedetect] silence_start: 2.2\n[silencedetect] silence_end: 2.6 | silence_duration: 0.4\nsilence_start: 5.0\nsilence_end: 5.2 | x'), [2.4, 5.1]);
+  assert.equal(amira.assets?.voice, 'Sulafat', 'the brand fixes its one voice');
+  assert.ok(REEL_VOICE && FALLBACK_TTS_MODELS.length >= 2);
 });
