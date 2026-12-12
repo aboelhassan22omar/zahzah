@@ -4,9 +4,7 @@ name: Production pipeline
 #   Stage 1   CI: every check of a pull request
 #   Stage 2   Detect what changed since the last production deploy
 #   CD        Publish only the changed images (ghcr.io, private)
-#   Stage 3   Approval: an issue asks the owner; a comment "approve" releases, "deny" stops
-#             (the repository is private on the free plan, where GitHub has no reviewer button)
-#   Stage 3   Deploy production
+#   Stage 3   Deploy production, straight after CI passes (owner, 2026-12-12: no approval step)
 #   Stage 4   Record this commit as the last successful deploy (tag production-deployed)
 on:
   push:
@@ -155,37 +153,10 @@ jobs:
             echo "- frontend: ${{ needs.changes.outputs.frontend == 'true' && format('{0}/frontend:{1}', env.IMAGE_PREFIX, github.sha) || 'unchanged' }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  approve:
-    name: Stage 3 - Approve production deploy
+  deploy:
+    name: Stage 3 - Deploy production
     needs: [changes, cd-release-ready]
     if: ${{ !cancelled() && needs.changes.outputs.deploy == 'true' && needs.cd-release-ready.result == 'success' }}
-    runs-on: ubuntu-latest
-    # Waits up to 6 hours for the answer, then gives up (nothing is deployed).
-    timeout-minutes: 360
-    permissions:
-      issues: write
-    steps:
-      - uses: trstringer/manual-approval@v1
-        with:
-          secret: ${{ github.TOKEN }}
-          approvers: ${{ github.repository_owner }}
-          minimum-approvals: 1
-          issue-title: "نشر زهزه على zahzah.aurexis.cc (${{ github.sha }})"
-          issue-body: |
-            نسخة جديدة جاهزة تنزل على السيرفر.
-
-            - التعديل: ${{ github.event.head_commit.message || 'تشغيل يدوي' }}
-            - السيرفر: ${{ needs.changes.outputs.backend == 'true' && 'هيتحدث' || 'زي ما هو' }}
-            - الداشبورد: ${{ needs.changes.outputs.frontend == 'true' && 'هيتحدث' || 'زي ما هو' }}
-            - الإعدادات والـ workflows ومخ البوت: ${{ needs.changes.outputs.infra == 'true' && 'هتتحدث' || 'زي ما هي' }}
-
-            اكتب **approve** عشان ينزل، أو **deny** عشان يتلغي.
-          exclude-workflow-initiator-as-approver: false
-
-  deploy:
-    name: Stage 3 - Deploy production (approved)
-    needs: [changes, cd-release-ready, approve]
-    if: ${{ !cancelled() && needs.approve.result == 'success' }}
     # The server pulls the private images with this run's token.
     permissions:
       contents: read

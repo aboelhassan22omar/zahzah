@@ -10,7 +10,7 @@ only the host nginx is public (ports 4810 and 4811 listen on 127.0.0.1).
 | 1 CI | Every check of a pull request (`ci.yml`): lockfiles, typecheck, tests, API tests on Postgres, n8n workflows, compose and nginx config, container builds |
 | 2 Changes | What changed since the last deploy (tag `production-deployed`) |
 | CD | Only the changed images are published to ghcr.io (private) |
-| 3 Approval | An issue opens on GitHub. Comment **approve** to deploy, **deny** to cancel. Waits 6 hours at most |
+| 3 Deploy | Runs straight after CI passes, no approval step (owner, 2026-12-12) |
 | 3 Deploy | `deploy-environment.yml`: copies the files, runs `deploy/scripts/deploy.sh` on the server, checks the site from outside |
 | 4 Record | Moves the `production-deployed` tag to this commit |
 
