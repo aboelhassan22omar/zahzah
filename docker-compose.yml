@@ -43,6 +43,7 @@ services:
       DEMO_MODE: ${DEMO_MODE:-true}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@database:5432/${POSTGRES_DB:-growth_command}
       AI_DEMO_MODE: ${AI_DEMO_MODE:-${DEMO_MODE:-true}}
+      CONTENT_ENGINE: ${CONTENT_ENGINE:-off}
       OWNER_EMAIL: ${OWNER_EMAIL:-owner@growthcommand.local}
       OWNER_PASSWORD: ${OWNER_PASSWORD:?Set OWNER_PASSWORD in .env}
       OWNER_PHONE: ${OWNER_PHONE:-}

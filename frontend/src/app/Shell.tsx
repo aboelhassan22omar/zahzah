@@ -5,17 +5,18 @@ import { EmptyState, IconButton } from '../ui';
 import { Logo, Mark } from '../ui/Logo';
 import { cx, fmtRelative } from '../lib/format';
 import { useOrbit } from './OrbitContext';
+import { CONTENT_ENABLED } from './features';
 
 /** `hint` says in a few words what the place is for: the owner should never have to guess. */
 interface NavItem { id: NavTab; icon: typeof Bell; en: string; ar: string; hint: string }
 
 /** The four places used every day: also the phone's bottom bar. */
-const MAIN_NAV: NavItem[] = [
+const MAIN_NAV: NavItem[] = ([
   { id: 'overview', icon: House, en: 'Today', ar: 'النهارده', hint: 'ابدأ من هنا' },
   { id: 'whatsapp-leads', icon: MessageCircle, en: 'Customers', ar: 'العملاء', hint: 'اللي كلموك على واتساب' },
   { id: 'content-monitor', icon: CalendarDays, en: 'Posts', ar: 'البوستات', hint: 'وافق على اللي هينزل' },
   { id: 'paid-ads', icon: Megaphone, en: 'Ads', ar: 'الإعلانات', hint: 'فلوسك والميديا باير' },
-];
+] as NavItem[]).filter((n) => CONTENT_ENABLED || n.id !== 'content-monitor');
 const MORE_NAV: NavItem[] = [
   { id: 'library', icon: Images, en: 'Library', ar: 'المكتبة', hint: 'صور منتجاتك والستايل' },
   { id: 'growth-intel', icon: Lightbulb, en: 'Ideas', ar: 'أفكار تكبّرك', hint: 'نصايح وتقرير الأسبوع' },

@@ -67,6 +67,8 @@ export interface ServicesConfig {
   demoMode: boolean;
   /** true = never call Claude / Gemini. Follows DEMO_MODE unless set explicitly. */
   aiDemoMode: boolean;
+  /** Owner, 2026-12-18: posts, reels and videos are off until CONTENT_ENGINE=on. Nothing is made, drawn or published. */
+  contentEngine: boolean;
   port: number;
   databaseUrl: string;
   ownerEmail: string;
@@ -98,6 +100,7 @@ export interface ServicesConfig {
 export const config: ServicesConfig = {
   demoMode: demoFlag !== 'false',
   aiDemoMode: aiDemoFlag !== 'false',
+  contentEngine: (process.env.CONTENT_ENGINE ?? 'off').trim().toLowerCase() === 'on',
   port: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4000,
   databaseUrl: env(
     'DATABASE_URL',

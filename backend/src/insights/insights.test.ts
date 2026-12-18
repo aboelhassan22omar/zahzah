@@ -306,7 +306,9 @@ test('test-report delivery: exact subject, counts only, a receipt; no sender = s
   assert.equal(mailer.outbox[0].subject, '[ZAHZAH] Daily report | 2026-12-18 (test)');
   assert.equal(rep.subject, '[ZAHZAH] Daily report | 2026-12-18');
   const body = mailer.outbox[0].text;
-  for (const want of ['مستني موافقتك: 2 بوست', 'متجدول في الـ24 ساعة الجاية: 3', 'https://www.facebook.com/100/posts/1', 'ORBIT 01 (1)', '4 مستنيين رد منك', 'واتساب مسودة', 'الخطوة الجاية: فيه 4 عميلة']) assert.ok(body.includes(want), want);
+  // Posts are off (CONTENT_ENGINE, owner 2026-12-18): the report speaks of no post at all.
+  for (const want of ['مستني موافقتك: 1 اقتراح إعلانات', 'ORBIT 01 (1)', '4 مستنيين رد منك', 'واتساب مسودة', 'الخطوة الجاية: فيه 4 عميلة']) assert.ok(body.includes(want), want);
+  assert.doesNotMatch(body, /بوست|متجدول|نزل فعلاً/);
   assert.doesNotMatch(body, /\+?20\d{9,}|01\d{9}|@(?!zahzah)/, 'no phone or e-mail in the report');
   // The same minute: no second e-mail.
   await report.sendTestReport(amira, { store, mailer, facts: async () => facts(), now: () => cairo('11:00') });

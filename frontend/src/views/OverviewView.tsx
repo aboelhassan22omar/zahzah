@@ -6,6 +6,7 @@ import { buildOverviewComparison, getPresetDateRanges } from '../data/analytics'
 import { Badge, Button, EmptyState, Panel, Skeleton } from '../ui';
 import { PlatformMark } from '../ui/PlatformMark';
 import { cairoDay, countAr, cx, fmtDuration, fmtEgp, fmtNumber, fmtTime, fmtWeekday, minutesSince } from '../lib/format';
+import { CONTENT_ENABLED } from '../app/features';
 
 const PerformanceDetails = lazy(() => import('./home/PerformanceDetails'));
 
@@ -58,7 +59,7 @@ function useTodos(): Todo[] {
       action: tr('See them', 'شوفهم'),
     });
   }
-  if (pending.length > 0) {
+  if (CONTENT_ENABLED && pending.length > 0) {
     const when = pending[0].scheduledFor;
     todos.push({
       key: 'review',
@@ -72,7 +73,7 @@ function useTodos(): Todo[] {
       action: tr('Review', 'راجعهم'),
     });
   }
-  for (const p of project ? [project] : state.projects) {
+  for (const p of CONTENT_ENABLED ? (project ? [project] : state.projects) : []) {
     const days = state.rollingBufferDaysReady[p.id] ?? 0;
     if (days >= 4) continue;
     todos.push({
@@ -225,7 +226,9 @@ export default function OverviewView() {
           <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-raised text-good" aria-hidden="true"><CircleCheck className="size-6" /></span>
           <div>
             <p className="font-display text-xl font-bold">{tr('You’re all done', 'خلصت كل اللي عليك')}</p>
-            <p className="text-ink-2">{tr('If a customer needs you or a post needs your OK, it shows up here.', 'لو عميل احتاجك أو بوست محتاج موافقتك، هيظهر هنا بالأحمر.')}</p>
+            <p className="text-ink-2">{CONTENT_ENABLED
+              ? tr('If a customer needs you or a post needs your OK, it shows up here.', 'لو عميل احتاجك أو بوست محتاج موافقتك، هيظهر هنا بالأحمر.')
+              : tr('If a customer needs you, it shows up here.', 'لو عميل احتاجك، هيظهر هنا بالأحمر.')}</p>
           </div>
         </section>
       )}
@@ -254,7 +257,7 @@ export default function OverviewView() {
       )}
 
       <ThisWeek />
-      <TodayPosts />
+      {CONTENT_ENABLED && <TodayPosts />}
 
       <Button icon={ChevronDown} aria-expanded={details} onClick={() => setDetails(!details)} className={cx('w-full sm:w-auto', details && '[&_svg]:rotate-180')}>
         {details ? tr('Hide the details', 'اخفي التفاصيل') : tr('Show me the numbers in detail', 'وريني الأرقام بالتفصيل')}

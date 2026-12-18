@@ -37,6 +37,7 @@ Object.assign(process.env, {
   DATABASE_URL: testUrl.href,
   DEMO_MODE: 'true',
   AI_DEMO_MODE: 'true',
+  CONTENT_ENGINE: 'on',
   ANTHROPIC_API_KEY: '',
   GEMINI_API_KEY: '',
   S3_BUCKET: '',
@@ -1229,4 +1230,19 @@ test('insights: workspace membership on the server, one shared free cap in Postg
   assert.deepEqual(await store.usage('tavily-test', '2026-12'), { used: 5, cap: 5 });
   assert.equal(await store.claim('dar-al-amira', 'report-delivery', 'daily:2026-12-18', {}), true);
   assert.equal(await store.claim('dar-al-amira', 'report-delivery', 'daily:2026-12-18', {}), false, 'a restart cannot send twice');
+});
+
+test('posts off (CONTENT_ENGINE): no day is made and the posting run cannot be turned on or run', async () => {
+  const project = (await state()).projects[0];
+  const before = (await query(`SELECT COUNT(*)::int AS n FROM content_posts`))[0].n;
+  config.contentEngine = false;
+  try {
+    const r = await mutate('POST', `/api/projects/${project.slug}/rolling-queue/next-day`);
+    assert.deepEqual(r.createdPostIds, []);
+    assert.equal((await query(`SELECT COUNT(*)::int AS n FROM content_posts`))[0].n, before);
+    assert.match(await rejected('POST', '/api/automations/wf-01/toggle', 409), /switched off/);
+    assert.match(await rejected('POST', '/api/automations/wf-01/run', 409), /switched off/);
+  } finally {
+    config.contentEngine = true;
+  }
 });

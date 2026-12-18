@@ -3,6 +3,7 @@ import { CircleAlert, CircleCheck, X } from 'lucide-react';
 import type { DemoStoreState, Locale, NavTab, PlatformFilter, Project } from '../types/domain';
 import { getErrorMessage, onSessionExpired, repository, type GrowthRepository } from '../data/repository';
 import { cx } from '../lib/format';
+import { CONTENT_ENABLED } from './features';
 
 export type Dialog = 'profile' | 'add-project' | 'channels' | null;
 
@@ -49,7 +50,8 @@ export function useOrbit(): OrbitValue {
   return v;
 }
 
-const TABS: NavTab[] = ['overview', 'paid-ads', 'whatsapp-leads', 'content-monitor', 'library', 'growth-intel', 'automations'];
+const TABS: NavTab[] = (['overview', 'paid-ads', 'whatsapp-leads', 'content-monitor', 'library', 'growth-intel', 'automations'] as NavTab[])
+  .filter((t) => CONTENT_ENABLED || t !== 'content-monitor');
 const tabFromHash = (): NavTab => {
   const h = window.location.hash.replace(/^#\/?/, '') as NavTab;
   return TABS.includes(h) ? h : 'overview';

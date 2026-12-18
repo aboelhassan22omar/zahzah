@@ -14,8 +14,16 @@ function findWorkflow(id: string): WorkflowDefinition {
   return workflow;
 }
 
+/** Owner, 2026-12-18: the posting run stays off while posts and videos are off (CONTENT_ENGINE). */
+function refuseWhileContentOff(id: string): void {
+  if (id === 'wf-01' && !config.contentEngine) {
+    throw new HttpError(409, 'Posts and videos are switched off for now.', { ar: 'البوستات والفيديوهات مقفولة دلوقتي.' });
+  }
+}
+
 export async function toggleAutomation(id: string): Promise<void> {
   const workflow = findWorkflow(id);
+  refuseWhileContentOff(workflow.id);
   await query(
     `INSERT INTO workflow_settings (id, filename, is_active) VALUES ($1, $2, FALSE)
      ON CONFLICT (id) DO UPDATE SET is_active = NOT workflow_settings.is_active, updated_at = NOW()`,
@@ -62,6 +70,7 @@ async function checkWhatsAppWebhook(workflow: WorkflowDefinition): Promise<void>
 
 export async function runAutomation(id: string): Promise<void> {
   const workflow = findWorkflow(id);
+  refuseWhileContentOff(workflow.id);
   const [settings] = await query('SELECT is_active FROM workflow_settings WHERE id = $1', [id]);
   if (settings && !settings.is_active) {
     throw new HttpError(409, 'This automation is paused. Turn it on first, then run it.', { ar: 'الشغلانة دي واقفة. شغّلها الأول.' });

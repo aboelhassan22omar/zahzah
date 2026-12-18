@@ -136,7 +136,7 @@ export const stateRoutes: Route[] = [
         brandColor: brandColor(body),
       });
       // The first queue day. With live AI it takes a while, so it arrives through the next refresh.
-      const firstDay = generateNextDay(createdProjectId).catch((err) => {
+      const firstDay = (config.contentEngine ? generateNextDay(createdProjectId) : Promise.resolve([])).catch((err) => {
         if (!(err instanceof HttpError)) console.error('[content] first day of a new project failed:', err);
       });
       if (config.aiDemoMode) await firstDay;
@@ -193,7 +193,8 @@ export const stateRoutes: Route[] = [
   {
     method: 'POST',
     path: '/api/projects/:id/rolling-queue/next-day',
-    handler: mutation(async ({ params }) => ({ createdPostIds: await generateNextDay(params.id) })),
+    // Posts are off (config.contentEngine): nothing is made, and n8n's run ends with 0 new posts.
+    handler: mutation(async ({ params }) => ({ createdPostIds: config.contentEngine ? await generateNextDay(params.id) : [] })),
   },
   {
     method: 'POST',

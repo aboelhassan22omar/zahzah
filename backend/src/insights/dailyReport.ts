@@ -9,6 +9,7 @@
  * Incidents (deduplicated, once each): an approved post still not out 2 hours after its time, a lost publishing
  * access (stored TikTok connection expired or failing), and a stopped insights queue (no heartbeat for 45 min).
  */
+import { config } from '../config/env.js';
 import { query } from '../db/pool.js';
 import { draftCounts, replyModes } from '../claude/replyMode.js';
 import type { Mailer } from './mailer.js';
@@ -93,7 +94,7 @@ export async function loadReportFacts(projectSlug: string, now = new Date()): Pr
      AND started_at > $2::timestamptz - INTERVAL '24 hours' GROUP BY workflow_name ORDER BY n DESC`,
     [id, now]
   ).catch(() => []);
-  const overdue = await query(
+  const overdue = !config.contentEngine ? [] : await query(
     `SELECT id, title, platform, scheduled_for FROM content_posts WHERE project_id = $1 AND approval_status = 'approved' AND status <> 'published'
      AND scheduled_for < $2::timestamptz - INTERVAL '2 hours' AND scheduled_for > $2::timestamptz - INTERVAL '7 days' ORDER BY scheduled_for LIMIT 10`,
     [id, now]
@@ -107,8 +108,8 @@ export async function loadReportFacts(projectSlug: string, now = new Date()): Pr
   }
   const bot = await draftCounts(id);
   return {
-    pendingApprovals: { posts, mediaBuyer: buyer },
-    scheduledNext24h: scheduled,
+    pendingApprovals: { posts: config.contentEngine ? posts : 0, mediaBuyer: buyer },
+    scheduledNext24h: config.contentEngine ? scheduled : 0,
     verifiedLinks: links.map((l) => ({ platform: l.platform, url: l.platform_url, publishedAt: new Date(l.published_at).toISOString() })),
     failures: failures.map((f) => ({ workflow: f.workflow_name, count: f.n })),
     handoffs: { waitingCustomers: waiting, botHandoffs24h: bot.handoffs, botDrafts24h: bot.drafts },
@@ -140,12 +141,16 @@ export async function buildDailyReport(ws: Workspace, facts: ReportFacts, store:
   const lines = [
     `زهزه · ${ws.label} · ${date}`,
     '',
-    `مستني موافقتك: ${facts.pendingApprovals.posts} بوست، ${facts.pendingApprovals.mediaBuyer} اقتراح إعلانات.`,
-    `متجدول في الـ24 ساعة الجاية: ${facts.scheduledNext24h}.`,
-    `نزل فعلاً (لينكات متأكد منها): ${facts.verifiedLinks.length}`,
-    ...facts.verifiedLinks.map((l) => `  - ${l.platform}: ${l.url}`),
+    ...(config.contentEngine
+      ? [
+          `مستني موافقتك: ${facts.pendingApprovals.posts} بوست، ${facts.pendingApprovals.mediaBuyer} اقتراح إعلانات.`,
+          `متجدول في الـ24 ساعة الجاية: ${facts.scheduledNext24h}.`,
+          `نزل فعلاً (لينكات متأكد منها): ${facts.verifiedLinks.length}`,
+          ...facts.verifiedLinks.map((l) => `  - ${l.platform}: ${l.url}`),
+        ]
+      : [`مستني موافقتك: ${facts.pendingApprovals.mediaBuyer} اقتراح إعلانات.`]),
     `مشاكل آخر 24 ساعة: ${facts.failures.length ? facts.failures.map((f) => `${f.workflow} (${f.count})`).join('، ') : 'مفيش'}.`,
-    `بوستات موافق عليها ومتأخرة: ${facts.overdueApproved.length}.`,
+    ...(config.contentEngine ? [`بوستات موافق عليها ومتأخرة: ${facts.overdueApproved.length}.`] : []),
     `ربط الحسابات: ${facts.lostAccess.length ? facts.lostAccess.map((l) => `${l.provider}: ${l.reasonAr}`).join(' | ') : 'مفيش مشكلة ظاهرة'}.`,
     `العملاء: ${facts.handoffs.waitingCustomers} مستنيين رد منك، البوت حضّر ${facts.handoffs.botDrafts24h} رد (${facts.handoffs.botHandoffs24h} محتاجين إنت).`,
     `البوت: ${facts.botModes.map((m) => `${CHANNEL_AR[m.channel] ?? m.channel} ${MODE_AR[m.mode] ?? m.mode}`).join('، ') || 'مش معروف'}.`,

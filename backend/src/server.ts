@@ -7,7 +7,7 @@ import { config } from './config/env.js';
 import { migrateWithRetry } from './db/migrate.js';
 import { ensureFirstProject } from './repo/firstProject.js';
 import { refillQueue, resetContentOnce } from './repo/contentReset.js';
-import { closePool, isDatabaseUp } from './db/pool.js';
+import { closePool, isDatabaseUp, query } from './db/pool.js';
 import { serveMedia } from './media/staticMedia.js';
 import { renderMissingAssets, whenRendersFinish } from './repo/media.js';
 import { authRoutes } from './routes/authRoutes.js';
@@ -95,7 +95,7 @@ async function start(): Promise<void> {
   await ensureFirstProject();
   // Owner, 2026-12-12: everything prepared so far is deleted once (posts, reels, stories and their media
   // files) and the week is made again by the current code right after start. Real data only.
-  const reset = config.demoMode
+  const reset = config.demoMode || !config.contentEngine
     ? undefined
     : await resetContentOnce().catch((err) => {
         console.error('[content] the one-time reset failed, it runs again on the next start:', err);
@@ -111,10 +111,18 @@ async function start(): Promise<void> {
   await importRealPhotos().catch((err) => console.error('[library] real photos:', (err as Error).message));
   // Their cleaned real videos (assets/brands/<slug>/real-videos): for the bot only, like the photos.
   await importRealVideos().catch((err) => console.error('[library] real videos:', (err as Error).message));
-  // In the background: posts waiting for their picture or video get it.
-  renderMissingAssets()
-    .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))
-    .catch((err) => console.error('[media] could not list missing images:', err));
+  if (config.contentEngine) {
+    // In the background: posts waiting for their picture or video get it.
+    renderMissingAssets()
+      .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))
+      .catch((err) => console.error('[media] could not list missing images:', err));
+  } else {
+    // Owner, 2026-12-18: posts and videos are off. The posting run (wf-01) stays stopped on every start,
+    // so nothing is made or published; the posts already prepared stay in the database untouched.
+    await query(`UPDATE workflow_settings SET is_active = FALSE WHERE id = 'wf-01' AND is_active`)
+      .then((r) => r.length >= 0 && console.log('[content] posts and videos are off (CONTENT_ENGINE is not on)'))
+      .catch((err) => console.error('[content] could not stop the posting run:', err));
+  }
   if (reset?.ran) {
     void refillQueue().catch((err) => console.error('[content] refill after the reset failed:', err));
   }

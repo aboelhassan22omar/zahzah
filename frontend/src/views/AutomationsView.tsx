@@ -5,6 +5,7 @@ import { useOrbit } from '../app/OrbitContext';
 import { Badge, Button, EmptyState, PageHeader, Panel, Segmented, Switch } from '../ui';
 import { countAr, cx, fmtDateTime, fmtDuration, minutesSince } from '../lib/format';
 import { Figure, FoldRow, More } from './growth/shared';
+import { CONTENT_ENABLED } from '../app/features';
 
 const EDITOR_URL = 'http://localhost:5678';
 /** Runs on incoming messages only, so a manual run just checks the Meta connection. */
@@ -233,7 +234,7 @@ export default function AutomationsView() {
   const { state, tr } = useOrbit();
   const textOf = useText();
   const sorted = [...state.workflowRuns].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const rows = state.workflows.map((w) => {
+  const rows = state.workflows.filter((w) => CONTENT_ENABLED || w.id !== 'wf-01').map((w) => {
     const runs = sorted.filter((r) => r.workflowId === w.id);
     return { w, runs, health: healthOf(w, runs) };
   });

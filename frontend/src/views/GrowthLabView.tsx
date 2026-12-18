@@ -16,6 +16,7 @@ import { daysBetween, upcomingSeasons } from './growth/seasons';
 import { inDays, type BrandPageProps } from './growth/shared';
 import { VoicePage } from './growth/VoicePage';
 import { InsightsPage } from './growth/InsightsPage';
+import { CONTENT_ENABLED } from '../app/features';
 
 const IDEAS = {
   profit: { en: 'Are the ads making me money?', ar: 'بكسب من الإعلانات ولا لأ؟', Page: ProfitPage },
@@ -31,7 +32,9 @@ const IDEAS = {
 type Idea = keyof typeof IDEAS;
 
 const GROUPS: { en: string; ar: string; ideas: Idea[] }[] = [
-  { en: 'Your money and posts', ar: 'فلوسك وبوستاتك', ideas: ['profit', 'posts', 'openings', 'report'] },
+  CONTENT_ENABLED
+    ? { en: 'Your money and posts', ar: 'فلوسك وبوستاتك', ideas: ['profit', 'posts', 'openings', 'report'] }
+    : { en: 'Your money', ar: 'فلوسك', ideas: ['profit', 'report'] },
   { en: 'Customers and the market', ar: 'العملاء والسوق', ideas: ['daily', 'competitors', 'seasons', 'comments', 'voice'] },
 ];
 

@@ -53,3 +53,9 @@ New `.env` values (see `.env.example`): `TAVILY_API_KEY`, `TAVILY_MONTHLY_CAP`, 
 - Tavily, SMTP and the ads CSVs are mocked in the tests. The CSVs in `backend/config/fixtures/FIXTURE-*` are labelled fake data.
 - Dar Al-Amira's per-order costs are `null` in `workspaces.json`. Until the owner fills them in, the ads report shows no contribution and no break-even.
 - Nothing has been run against live Tavily, SMTP or Meta.
+
+## Posts, reels and videos: off (owner, 2026-12-18)
+
+- The dashboard has no Posts tab, no post cards on the home page, no posts or video-openings ideas, and no posting run in "runs by itself" (`frontend/src/app/features.ts`, `CONTENT_ENABLED = false`).
+- The server makes, draws and publishes nothing: `CONTENT_ENGINE` is off unless set to `on`. On every start the posting run (wf-01) is stopped, it cannot be turned on or run by hand, the next-day call makes no post, and the daily report speaks of no post.
+- Posts prepared earlier stay in the database untouched. To bring it all back: `CONTENT_ENGINE=on` in the server's `.env`, `CONTENT_ENABLED = true`, then turn the posting run on.
