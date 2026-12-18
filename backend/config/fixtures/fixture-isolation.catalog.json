@@ -1,0 +1,6 @@
+{
+  "note": "FIXTURE: a fake catalog for the fake workspace 'fixture-isolation'. Not a real brand or product.",
+  "products": [
+    { "slug": "fixture-scarf", "nameAr": "كوفية تجربة", "category": "scarf", "price": 10000, "colors": [{ "key": "grey", "nameAr": "رمادي" }], "available": true }
+  ]
+}

@@ -193,6 +193,11 @@ export interface ShopShipping {
 export interface ShopInfo {
   products?: ShopProduct[];
   shipping?: ShopShipping[];
+  /**
+   * The brand's own shipping table (store/shipping.ts), when it has one: the line for the place the text names
+   * (with the offer), or null. With it the bot never lists shipping prices before she names her governorate.
+   */
+  shippingQuote?: (text: string) => string | null;
   payment?: string[];
   storeUrl?: string;
 }
@@ -212,6 +217,8 @@ export const ASK_NEED = 'بتدوري على خمار ولا نقاب ولا ط�
 export const ASK_ORDER = 'تحبي أسجلك الطلب هنا على واتساب؟';
 export const ASK_CONFIRM = 'أأكدلك الطلب كده؟';
 export const ON_WHATSAPP = 'هنأكد معاكي هنا على واتساب';
+/** The governorate question, asked as a hook (some governorates have a shipping offer). */
+export const GOV_HOOK = 'حضرتك من أنهي محافظة؟ عشان في محافظات عليها عرض في الشحن دلوقتي 🌸';
 
 const WANTS = /(عايزه|عاوزه|عايزة|عاوزة|اطلب|أطلب|احجز|أحجز|هاخد|هشتري|اشتري|أشتري|عايز|عاوز)/;
 const SHIPPING_Q = /(شحن|توصيل|يوصل|توصل|هيوصل|بتوصلوا|بتشحنوا|مصاريف)/;
@@ -246,7 +253,9 @@ export function orderSoFar(history: Turn[], message: string, shop: ShopInfo = {}
   const order: Partial<Record<OrderKey, string>> = {};
   const turns: Turn[] = [...history, { from: 'customer', text: message }];
   for (let i = 0; i < turns.length - 1; i += 1) {
-    const step = turns[i].from === 'business' ? ORDER_STEPS.find((s) => turns[i].text.includes(s.ask)) : undefined;
+    const step = turns[i].from === 'business'
+      ? ORDER_STEPS.find((s) => turns[i].text.includes(s.ask) || (s.key === 'governorate' && turns[i].text.includes(GOV_HOOK)))
+      : undefined;
     const answer = turns[i + 1];
     if (!step || answer.from !== 'customer') continue;
     const value = answer.text.trim();
@@ -262,13 +271,15 @@ export function orderSoFar(history: Turn[], message: string, shop: ShopInfo = {}
 }
 
 function orderLines(order: Partial<Record<OrderKey, string>>, shop: ShopInfo): string {
-  const ship = order.governorate ? shippingFor(order.governorate, shop.shipping) : null;
+  const ship = order.governorate && !shop.shippingQuote ? shippingFor(order.governorate, shop.shipping) : null;
+  const quoted = order.governorate && shop.shippingQuote ? shop.shippingQuote(order.governorate) : null;
   return [
     `- ${order.qty ?? '1'} × ${order.piece}${order.color ? ` (${order.color})` : ''}`,
     `الاسم: ${order.name}`,
     `الموبايل: ${order.phone}`,
     `العنوان: ${order.governorate}، ${order.address}`,
     ship ? `الشحن لـ${ship.gov}: ${ship.zone.fee}${ship.zone.days ? ` (بيوصل في ${ship.zone.days})` : ''}` : '',
+    quoted ? `الشحن: ${quoted}` : '',
     shop.payment?.length ? `الدفع: ${shop.payment.join(' أو ')}` : '',
   ].filter(Boolean).join('\n');
 }
@@ -282,6 +293,10 @@ function shopAnswer(message: string, facts: string[], shop: ShopInfo, price?: st
       product.colors ? `متاحة بالألوان دي: ${product.colors}.` : '',
       product.url ? `تفاصيلها وصورها هنا: ${product.url}` : '',
     ].filter(Boolean).join('\n');
+  }
+  if (SHIPPING_Q.test(message) && shop.shippingQuote) {
+    // Never a shipping price before she names her place: the question is the hook.
+    return shop.shippingQuote(message) ?? `الشحن بيفرق حسب المحافظة 🌸 ${GOV_HOOK}`;
   }
   if (SHIPPING_Q.test(message)) {
     const ship = shippingFor(message, shop.shipping);
@@ -336,7 +351,7 @@ export function retailReply(input: { brand: string; price?: string; facts: strin
     const answer = shopAnswer(message, facts, shop, price);
     const then = inOrder ? nextStep : matchProduct(message, shop.products) ? ASK_ORDER : ASK_NEED;
     return {
-      reply: `${answer ?? `سؤال حلو، هتأكدلك منه و${ON_WHATSAPP}.`}\n\n${then}`,
+      reply: answer?.includes(GOV_HOOK) ? answer : `${answer ?? `سؤال حلو، هتأكدلك منه و${ON_WHATSAPP}.`}\n\n${then}`,
       stage: inOrder ? 'close' : 'offer', dealReady: false, status: inOrder ? 'qualified' : 'contacted',
       summary: answer ? `سألت: "${quote}"، وجاوبناها.` : `سألت: "${quote}"، ومحتاجة رد من الفريق.`,
     };

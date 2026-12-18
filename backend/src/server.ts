@@ -14,15 +14,19 @@ import { authRoutes } from './routes/authRoutes.js';
 import { HttpError, matchRoute, readJsonBody, sendError, sendJson, type Route } from './routes/http.js';
 import { handleTikTokCallback, integrationRoutes, TIKTOK_CALLBACK_PATH } from './routes/integrationRoutes.js';
 import { intelRoutes } from './routes/intelRoutes.js';
+import { botRoutes } from './routes/botRoutes.js';
+import { insightsRoutes } from './routes/insightsRoutes.js';
+import { startInsightsSchedule } from './insights/index.js';
 import { serviceRoutes } from './routes/serviceRoutes.js';
 import { stateRoutes } from './routes/stateRoutes.js';
 import { startStoreSync } from './store/storeCatalog.js';
 import { startCompetitorRadarSchedule } from './intel/competitorRadar.js';
 import { importRealPhotos } from './store/realPhotos.js';
+import { importRealVideos } from './store/realVideos.js';
 import { receiveStoreOrder, STORE_ORDERS_PATH } from './store/storeOrders.js';
 import { checkFfmpegAvailable } from './video/videoBuilderService.js';
 
-const privateRoutes: Route[] = [...stateRoutes, ...serviceRoutes, ...integrationRoutes, ...intelRoutes];
+const privateRoutes: Route[] = [...stateRoutes, ...serviceRoutes, ...integrationRoutes, ...intelRoutes, ...botRoutes, ...insightsRoutes];
 
 async function healthPayload() {
   return {
@@ -101,8 +105,12 @@ async function start(): Promise<void> {
   startStoreSync();
   // Competitor radar: Gemini + Google Search, weekly (Saturday 10:00 Cairo), one project at a time.
   startCompetitorRadarSchedule();
+  // Read-only insights: daily report 19:30 Cairo, incidents, weekly competitor scout (insights/index.ts).
+  startInsightsSchedule();
   // The owner's real product photos (assets/brands/<slug>/real-photos) join the library once.
   await importRealPhotos().catch((err) => console.error('[library] real photos:', (err as Error).message));
+  // Their cleaned real videos (assets/brands/<slug>/real-videos): for the bot only, like the photos.
+  await importRealVideos().catch((err) => console.error('[library] real videos:', (err as Error).message));
   // In the background: posts waiting for their picture or video get it.
   renderMissingAssets()
     .then((n) => n && console.log(`[media] drawing ${n} missing post images and videos`))

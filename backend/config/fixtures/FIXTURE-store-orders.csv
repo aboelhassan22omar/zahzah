@@ -1,0 +1,9 @@
+order_id,created_at,status,payment_method,subtotal_egp,shipping_charged_egp,source
+F-1,2026-12-02,delivered,cod,430,75,facebook
+F-2,2026-12-02,delivered,cod,350,65,instagram
+F-3,2026-12-03,cancelled,cod,470,75,facebook
+F-4,2026-12-03,returned,cod,550,75,facebook
+F-5,2026-12-04,delivered,card,390,0,facebook
+F-6,2026-12-04,delivered,cod,430,75,organic
+F-7,2026-12-05,shipped,cod,270,65,instagram
+F-8,2026-12-06,delivered,cod,450,75,facebook

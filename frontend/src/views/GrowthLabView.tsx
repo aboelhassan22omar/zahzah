@@ -15,6 +15,7 @@ import { SeasonsPage } from './growth/SeasonsPage';
 import { daysBetween, upcomingSeasons } from './growth/seasons';
 import { inDays, type BrandPageProps } from './growth/shared';
 import { VoicePage } from './growth/VoicePage';
+import { InsightsPage } from './growth/InsightsPage';
 
 const IDEAS = {
   profit: { en: 'Are the ads making me money?', ar: 'بكسب من الإعلانات ولا لأ؟', Page: ProfitPage },
@@ -25,12 +26,13 @@ const IDEAS = {
   seasons: { en: 'Which seasons are coming?', ar: 'إيه المواسم الجاية؟', Page: SeasonsPage },
   comments: { en: 'How do I answer comments?', ar: 'أرد على الكومنتات إزاي؟', Page: CommentsPage },
   voice: { en: 'How should Zahzah talk for me?', ar: 'زهزه يتكلم باسمي إزاي؟', Page: VoicePage },
+  daily: { en: 'Daily report, market and ad files', ar: 'تقريري اليومي، السوق، وملفات الإعلانات', Page: InsightsPage },
 } satisfies Record<string, { en: string; ar: string; Page: ComponentType<BrandPageProps> }>;
 type Idea = keyof typeof IDEAS;
 
 const GROUPS: { en: string; ar: string; ideas: Idea[] }[] = [
   { en: 'Your money and posts', ar: 'فلوسك وبوستاتك', ideas: ['profit', 'posts', 'openings', 'report'] },
-  { en: 'Customers and the market', ar: 'العملاء والسوق', ideas: ['competitors', 'seasons', 'comments', 'voice'] },
+  { en: 'Customers and the market', ar: 'العملاء والسوق', ideas: ['daily', 'competitors', 'seasons', 'comments', 'voice'] },
 ];
 
 /** App remounts views when the project changes: the picked project and the row to return to should not reset. */
@@ -68,6 +70,7 @@ function useHints(brand: Project): Record<Idea, { text: string; todo?: boolean }
     comments: brand.publicPriceSummary?.trim()
       ? { text: tr('Price questions are answered for you', 'اللي يسأل عن السعر بيترد عليه لوحده') }
       : { text: tr('Your prices are missing', 'لسه ما كتبتش أسعارك'), todo: true },
+    daily: { text: tr('Every day at 7:30 pm', 'كل يوم الساعة 7:30 بالليل') },
     voice: brand.brandVoiceRules?.trim() ? { text: tr('Follows your rules', 'ماشي على القواعد اللي كتبتها') } : { text: tr('No rules yet', 'لسه ما كتبتش قواعد'), todo: true },
   };
 }

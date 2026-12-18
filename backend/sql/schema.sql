@@ -503,3 +503,64 @@ CREATE TABLE IF NOT EXISTS competitor_radar (
     error TEXT,
     searches_used INT NOT NULL DEFAULT 0
 );
+
+-- Bot reply switch (owner, 2026-12-18: "ما يكتبش حاجة لحد ما انا اديله بيرميشن"). One row per project and channel:
+--   off   = the bot prepares nothing; every customer message goes to the owner;
+--   draft = the bot prepares the reply and keeps it in bot_drafts, nothing is sent to the customer (default);
+--   live  = the bot answers by itself (only the routine questions: the rest still goes to the owner).
+-- A missing row means draft. Undo: database/migrations/2026-12-18-autopilot.down.sql
+CREATE TABLE IF NOT EXISTS bot_reply_modes (
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'messenger', 'instagram', 'tiktok')),
+    mode TEXT NOT NULL DEFAULT 'draft' CHECK (mode IN ('off', 'draft', 'live')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (project_id, channel)
+);
+-- Replies the bot prepared but did not send (draft mode). message_id makes a repeated delivery one draft.
+CREATE TABLE IF NOT EXISTS bot_drafts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    phone TEXT,
+    incoming TEXT NOT NULL,
+    reply_text TEXT NOT NULL,
+    category TEXT NOT NULL,
+    needs_human BOOLEAN NOT NULL DEFAULT FALSE,
+    human_reason TEXT,
+    status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'used', 'dismissed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (project_id, channel, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bot_drafts_recent ON bot_drafts (project_id, created_at DESC);
+
+-- Insights jobs (competitor scout, ads report, daily report): read-only, per workspace.
+--   autopilot_records = small JSON records keyed per workspace (scout results, reports, deliveries, incidents);
+--     the primary key is the idempotency key, so a retry or a restart never makes a second one.
+--   autopilot_quota = free provider credits per period, shared by every workspace (Tavily: one free cap).
+--   autopilot_audit = who did what, append only.
+CREATE TABLE IF NOT EXISTS autopilot_records (
+    workspace TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    data JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (workspace, kind, key)
+);
+CREATE TABLE IF NOT EXISTS autopilot_quota (
+    provider TEXT NOT NULL,
+    period TEXT NOT NULL,
+    used INT NOT NULL DEFAULT 0,
+    cap INT NOT NULL,
+    PRIMARY KEY (provider, period)
+);
+CREATE TABLE IF NOT EXISTS autopilot_audit (
+    id BIGSERIAL PRIMARY KEY,
+    workspace TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+    at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_autopilot_audit_recent ON autopilot_audit (workspace, at DESC);

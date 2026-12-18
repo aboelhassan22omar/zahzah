@@ -1,0 +1,3 @@
+Campaign name,Ad name,Reporting starts,Reporting ends,Amount spent (EGP),Purchases,Purchase conversion value
+FIXTURE campaign (not real data),FIXTURE ad A,2026-12-01,2026-12-07,600,9,4050
+FIXTURE campaign (not real data),FIXTURE ad B,2026-12-01,2026-12-07,400,5,2100

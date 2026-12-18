@@ -13,9 +13,12 @@ import {
 } from './intents.js';
 import { inventsPrice, priceAmounts, usablePriceSummary, withPrice } from './pricing.js';
 import {
+  ASK_NEED,
   ASK_PLACE,
   ASK_START,
+  GOV_HOOK,
   ON_WHATSAPP,
+  ORDER_STEPS,
   factsOf,
   retailReply,
   salesFlowOf,
@@ -43,6 +46,7 @@ import { brainFor } from './brain.js';
 import { faqFor } from '../brain/ownerFiles.js';
 import { productPhotosFor, publicMediaUrl } from '../repo/library.js';
 import {
+  MAX_REAL_PHOTOS,
   REAL_PHOTO_CAPTION,
   asksForRealPhotos,
   asksForStudioPhotos,
@@ -51,6 +55,11 @@ import {
   realPhotosFor,
   type RealPhoto,
 } from '../store/realPhotos.js';
+import { REAL_VIDEO_CAPTION, realVideosFor, type RealVideo } from '../store/realVideos.js';
+import { placeIn, quoteShipping, shippingLine, shippingTableFor, type ShippingTable } from '../store/shipping.js';
+import { bakedCatalog, colourCountLabel } from '../media/productSource.js';
+import { brandKitFor } from '../media/brandKit.js';
+import { classifyInbound, DRAFT_REASON, fallbackMessageId, humanReasonFor, OFF_REASON, isBotChannel, replyModeFor, saveDraft, type BotChannel, type ReplyMode } from './replyMode.js';
 
 /** Photos sent with one reply: more is a flood on a phone. */
 const MAX_PHOTOS = 4;
@@ -86,6 +95,8 @@ interface Thread {
   catalog?: StoreCatalog | null;
   /** The owner's own photos of each product (store/realPhotos.ts). */
   realPhotos?: RealPhoto[];
+  /** The owner's cleaned real videos of each product (store/realVideos.ts). */
+  realVideos?: RealVideo[];
 }
 
 /** The project's own data and this customer's recent messages. Without a database the request's data is used. */
@@ -122,6 +133,7 @@ async function loadThread(req: WhatsAppReplyRequest): Promise<Thread> {
       history: rows.reverse().map((r) => ({ from: r.direction === 'in' ? 'customer' : 'business', text: r.body })),
       photos: await productPhotosFor(project.id),
       realPhotos: await realPhotosFor(project.id),
+      realVideos: await realVideosFor(project.id),
     };
   } catch {
     return empty;
@@ -285,7 +297,13 @@ type ReplyParts = Pick<
     photoIds?: string[];
     /** The text already introduces the photos: it is not replaced by the generic one. */
     keepText?: boolean;
+    /** Images and videos to send after the text, in this order (the product details flow). */
+    media?: Array<{ type: 'image' | 'video'; id: string; caption?: string }>;
+    /** The product whose details this reply sent (remembered, so they are not sent again). */
+    introSlug?: string;
   };
+
+type Reply = WhatsAppReplyResponse & { introSlug?: string };
 
 export async function handleWhatsAppMessage(req: WhatsAppReplyRequest): Promise<WhatsAppReplyResponse> {
   // The owner writing from his alert number (workflow 03 sends channel "whatsapp"): his waiting alerts or a
@@ -309,22 +327,114 @@ export async function handleWhatsAppMessage(req: WhatsAppReplyRequest): Promise<
       notes: 'The owner wrote from an alert number: waiting alerts or a status, no sales flow.',
     };
   }
+  const incoming = String(req.messageText ?? '');
+  const category = classifyInbound(incoming);
+  const mustHuman = humanReasonFor(category);
+  // The dashboard tester sends no channel: it always sees the seller's answer (nothing is sent from there).
+  // An unknown channel name is treated as WhatsApp (draft unless switched), never as the tester.
+  const channel: BotChannel | undefined = req.channel === undefined ? undefined : isBotChannel(req.channel) ? req.channel : 'whatsapp';
+  const mode: ReplyMode = channel ? await replyModeFor(req.projectId, channel) : 'live';
   const thread = await loadThread(req);
-  const reply = await answer(req, thread);
-  // The memory says photos went out, so the next reply does not send the same ones again.
-  const sent = reply.photos?.length ? `\n[اتبعت ${reply.photos.length} صور: ${reply.photos.map((p) => p.caption || 'صورة').join('، ')}]` : '';
-  await saveTurns(thread, req.fromPhone, String(req.messageText ?? ''), reply.replyText + sent);
-  return reply;
+
+  if (mode === 'off') {
+    await saveIncoming(thread, req.fromPhone, incoming);
+    return {
+      mode: 'deterministic', handledBy: 'menu_bot', menuSelection: 'free_text', replyText: '',
+      replySummary: 'البوت مقفول على القناة دي، ومحضّرش رد.', suggestedLeadStatus: 'contacted', notifyOwner: true,
+      needsHuman: true, humanReason: mustHuman ?? OFF_REASON, dealReady: false, suggestedTypingDelaySec: 1, llmCalled: false,
+      deliver: false, replyMode: 'off', category,
+    };
+  }
+
+  const { introSlug, ...answered } = await answer(req, thread);
+  const reply: WhatsAppReplyResponse = mustHuman
+    ? { ...answered, needsHuman: true, notifyOwner: true, humanReason: answered.needsHuman && answered.humanReason ? answered.humanReason : mustHuman }
+    : answered;
+
+  if (mode === 'draft') {
+    // Nothing reaches the customer: the reply waits for the owner, and the chat memory keeps only her message
+    // (the bot must not later believe it said something she never got).
+    await saveIncoming(thread, req.fromPhone, incoming);
+    const draft = thread.projectId
+      ? await saveDraft({
+          projectId: thread.projectId, channel: channel ?? 'whatsapp',
+          messageId: req.messageId?.trim() || fallbackMessageId(req.fromPhone, incoming),
+          phone: req.fromPhone, incoming, replyText: reply.replyText, category,
+          needsHuman: reply.needsHuman === true, humanReason: reply.humanReason,
+        })
+      : { id: null, duplicate: false };
+    return {
+      ...reply,
+      deliver: false, replyMode: 'draft', category, draftId: draft.id ?? undefined, duplicate: draft.duplicate || undefined,
+      // The owner answers every conversation himself while the channel is in draft.
+      needsHuman: true, notifyOwner: true, humanReason: reply.needsHuman && reply.humanReason ? reply.humanReason : DRAFT_REASON,
+    };
+  }
+
+  await saveTurns(thread, req.fromPhone, incoming, reply.replyText + sentNote(reply, introSlug));
+  return { ...reply, deliver: true, replyMode: 'live', category };
+}
+
+async function saveIncoming(thread: Thread, phone: string | undefined, incoming: string): Promise<void> {
+  if (!thread.projectId || !phone?.trim()) return;
+  await query(`INSERT INTO whatsapp_messages (project_id, phone, direction, body, created_at) VALUES ($1, $2, 'in', $3, NOW())`, [
+    thread.projectId,
+    phone.trim(),
+    incoming.slice(0, 4000),
+  ]).catch((err) => console.error('[whatsapp] could not save the message:', (err as Error).message));
+}
+
+/**
+ * The memory of what went out with a reply, saved after its text: the photos and videos (with a short id each, so
+ * the same media is never sent twice in one chat) and the product whose details were sent.
+ */
+export function sentNote(reply: Pick<WhatsAppReplyResponse, 'media' | 'photos'>, introSlug?: string): string {
+  const out = reply.media?.length ? reply.media : (reply.photos ?? []).map((p) => ({ ...p, type: 'image' as const }));
+  const images = out.filter((m) => m.type === 'image').length;
+  const videos = out.length - images;
+  const what = [images ? `${images} صور` : '', videos ? `${videos === 1 ? 'فيديو' : `${videos} فيديو`}` : ''].filter(Boolean).join(' و');
+  const tags = [out.length ? `m:${out.map((m) => shortId(m.id)).join(',')}` : '', introSlug ? `p:${introSlug}` : ''].filter(Boolean).join(' | ');
+  if (!tags) return '';
+  return `\n[${out.length ? `اتبعت ${what}: ${out.map((m) => m.caption || 'صورة').join('، ')}` : 'اتبعت التفاصيل'} | ${tags}]`;
+}
+
+const shortId = (id: string): string => id.replace(/[^0-9a-z]/gi, '').slice(-10).toLowerCase();
+
+/** The media already sent in this chat (short ids) and the products whose details went out. */
+export function sentBefore(history: Turn[]): { media: Set<string>; products: Set<string> } {
+  const media = new Set<string>();
+  const products = new Set<string>();
+  for (const t of history) {
+    if (t.from !== 'business') continue;
+    for (const m of t.text.matchAll(/m:([0-9a-z,]+)/g)) m[1].split(',').filter(Boolean).forEach((id) => media.add(id));
+    for (const m of t.text.matchAll(/p:([a-z0-9-]+)/g)) products.add(m[1]);
+  }
+  return { media, products };
 }
 
 /** The shop data the fallback seller (no AI) uses. */
-function shopInfo(catalog: StoreCatalog | null | undefined): ShopInfo {
+export function shopInfo(catalog: StoreCatalog | null | undefined, table: ShippingTable | null = null, subtotalEgp = 0): ShopInfo {
   const brief = storeBrief(catalog);
-  if (!brief || !catalog) return {};
+  // The brand's own table: a price only for the place she names, with the offer and the order-value tiers.
+  const shippingQuote = table
+    ? (text: string) => {
+        const place = placeIn(text, table);
+        if (!place) return null;
+        const quote = quoteShipping(place, table, subtotalEgp);
+        return quote ? shippingLine(quote, table) : `${place.name}: الفريق هيأكدلك سعر الشحن ليها هنا على واتساب`;
+      }
+    : undefined;
+  if (!brief || !catalog) return shippingQuote ? { shippingQuote } : {};
+  if (shippingQuote) {
+    const { shipping: _zones, ...rest } = shopInfo(catalog);
+    return { ...rest, shipping: [], shippingQuote };
+  }
   return {
     storeUrl: brief.storeUrl,
     payment: brief.payment,
-    products: catalog.products.filter((p) => p.available).map((p, i) => ({ name: p.name, url: p.url, price: brief.products[i]?.price, colors: p.colors.join('، ') })),
+    // The price of each product by its own link: after a sold-out product is left out, a position would
+    // give the next product the wrong price.
+    products: catalog.products.filter((p) => p.available).map((p) => ({ name: p.name, url: p.url, price: brief.products.find((b) => b.url === p.url)?.price, colors: p.colors.join('، ') })),
     shipping: catalog.shipping.zones.map((z) => ({
       governorates: z.governorates,
       fee: `${money(z.feeEgp)} جنيه`,
@@ -333,7 +443,179 @@ function shopInfo(catalog: StoreCatalog | null | undefined): ShopInfo {
   };
 }
 
-async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsAppReplyResponse> {
+/** The shop's shipping rule when the brand has its own table (store/shipping.ts). */
+const SHIPPING_RULE = [
+  'Shipping: store has no shipping fees on purpose. NEVER say any shipping fee, discount, offer or free-shipping amount unless shippingForHer is given; then copy its amounts exactly.',
+  `If she asks about shipping or delivery and shippingForHer is null, do not give any amount: ask exactly "${GOV_HOOK}".`,
+  'In an order summary, the shipping line is shippingForHer.',
+].join('\n');
+
+/** The store brief without its shipping zones: the brand table is the only shipping source. */
+function withoutShipping<T extends Record<string, unknown> | undefined>(brief: T): T {
+  if (!brief) return brief;
+  const { shipping: _s, otherGovernoratesShipping: _o, freeShippingFrom: _f, ...rest } = brief as Record<string, unknown>;
+  return rest as T;
+}
+
+/** The product prices of the catalog (no shipping amounts). */
+function productAmounts(catalog: StoreCatalog | null | undefined): string {
+  const amounts = new Set<number>();
+  for (const p of catalog?.products ?? []) {
+    amounts.add(p.priceEgp).add(p.maxPriceEgp);
+    if (p.wasEgp) amounts.add(p.wasEgp);
+    for (const o of p.options) amounts.add(o.priceEgp);
+  }
+  return [...amounts].filter((n) => n > 0).map(money).join(' ');
+}
+
+// --- The product details flow (customers from an ad) ---------------------------------------------------
+
+/** A piece as the details message needs it: real prices and facts from the store, else the baked catalogue. */
+export interface IntroProduct {
+  slug: string;
+  name: string;
+  /** Lowest price, EGP (for the shipping tiers). */
+  priceEgp: number;
+  /** "350 جنيه", or each option with its price. */
+  price: string;
+  material?: string;
+  measures?: string;
+  about?: string;
+  colors: string[];
+  url?: string;
+}
+
+export function productsFor(catalog: StoreCatalog | null | undefined, slug: string | undefined, brandName: string): IntroProduct[] {
+  const live = (catalog?.products ?? []).filter((p) => p.available && p.priceEgp > 0);
+  if (live.length) {
+    return live.map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      priceEgp: p.priceEgp,
+      price: p.options.length > 1 && p.maxPriceEgp !== p.priceEgp
+        ? p.options.map((o) => `${money(o.priceEgp)} جنيه ${o.label}`).join('، ')
+        : `${money(p.priceEgp)} جنيه`,
+      material: p.material,
+      measures: p.measures,
+      about: p.about.split('\n')[0],
+      colors: p.colors,
+      url: p.url,
+    }));
+  }
+  if (!slug) return [];
+  return bakedCatalog(brandKitFor({ slug, name: brandName }))
+    .filter((p) => p.priceEgp && p.priceEgp > 0)
+    .map((p) => ({
+      slug: p.slug,
+      name: p.nameAr,
+      priceEgp: p.priceEgp!,
+      price: `${money(p.priceEgp!)} جنيه`,
+      material: p.material,
+      measures: p.fabric,
+      about: p.description,
+      colors: p.colours.map((c) => c.nameAr).filter(Boolean),
+    }));
+}
+
+const SHIPPING_Q = /(شحن|الشحن|توصيل|يوصل|توصل|هيوصل|بتوصلوا|بتشحنوا|مصاريف)/;
+/** "بكام ده؟", "عايزة أعرف تفاصيل ...", "متاح؟", "ألوانه إيه؟": she asks about a piece. */
+function wantsPriceOrDetails(text: string): boolean {
+  return asksForPrice(text) || /(تفاصيل|اعرف|أعرف|اعرفي|متاح|موجود|الوان|ألوان|لونه|مقاس|خامه|خامة|سعر|بكام)/.test(text);
+}
+function asksAbout(text: string): boolean {
+  return wantsPriceOrDetails(text) || /(عايز|عاوز|ده|دي|ممكن)/.test(text) || text.trim().split(/\s+/).length <= 6;
+}
+
+const PAYMENT_WORDS = /(دفع|ادفع|أدفع|كاش|فودافون|انستاباي|إنستاباي|فيزا|تحويل|محفظ)/;
+const CALL_WORDS = /(هنكلمك|هيكلمك|هنتصل|هيتصل|هتصل|مكالم|نكلمك|يكلمك|نتصل|اتصال)/;
+
+const INTRO_SCHEMA = objectSchema({
+  replyText: { type: 'string', description: 'The message, Egyptian Arabic for a woman, 4 to 7 short lines, under 90 words, no question at all' },
+});
+
+/** The piece's details, written warmly with a hook in the middle; the governorate question always ends it. */
+async function productIntro(input: {
+  piece: IntroProduct;
+  brand: string;
+  talking: boolean;
+  realPhotos: RealPhoto[];
+  realVideos: RealVideo[];
+  storeUrl?: string;
+  free: { handledBy: 'claude_ai'; menuSelection: 'free_text' };
+}): Promise<ReplyParts> {
+  const { piece, brand } = input;
+  const own = input.realPhotos.filter((p) => p.slug === piece.slug);
+  const card = own.find((p) => p.colour === 'كل الألوان');
+  const photos = own.filter((p) => p !== card).sort((a, b) => a.fileName.localeCompare(b.fileName)).slice(0, MAX_REAL_PHOTOS);
+  const video = input.realVideos.find((v) => v.slug === piece.slug);
+  const media: NonNullable<ReplyParts['media']> = [
+    ...photos.map((p) => ({ type: 'image' as const, id: p.id, caption: p.label })),
+    ...(video ? [{ type: 'video' as const, id: video.id, caption: REAL_VIDEO_CAPTION }] : []),
+    ...(card ? [{ type: 'image' as const, id: card.id, caption: `ألوان ${piece.name} المتاحة 🎨` }] : []),
+  ];
+  const canSend = Boolean(config.publicMediaBaseUrl) && media.length > 0;
+  const sending = canSend
+    ? `بعتلك تحت ${[photos.length ? 'صور حقيقية للقطعة على الطبيعة' : '', video ? 'وفيديو ليها' : '', card ? 'وكارت الألوان' : ''].filter(Boolean).join(' ').replace(/^و/, '')} 👇`
+    : '';
+  const n = piece.colors.length;
+  const colours = n === 1
+    ? `🎨 متاحة باللون ال${piece.colors[0].replace(/^ال/, '')}`
+    : n > 1 ? `🎨 متاحة بـ${colourCountLabel(n)}: ${piece.colors.slice(0, 8).join('، ')}${n > 8 ? ' وغيرهم' : ''}` : '';
+  const measures = piece.measures ? `📏 ${/^[\d٠-٩]/.test(piece.measures) ? `المقاس ${piece.measures}` : piece.measures}` : '';
+  const benefit = piece.about ? `✨ ${piece.about.split(/[.!؟\n]/)[0].trim().slice(0, 140)}` : '';
+  const hook = 'وعلى فكرة في مفاجأة حلوة في الشحن لمحافظات معينة 😉';
+  const template = [
+    `${input.talking ? '' : `أهلاً بيكي في ${brand} 🌸\n`}${piece.name} بـ${piece.price}`,
+    piece.material ? `🧵 الخامة: ${piece.material}` : '',
+    measures,
+    colours,
+    benefit,
+    hook,
+    piece.url ? `🛍️ صفحتها على الموقع: ${piece.url}` : '',
+    sending,
+  ].filter(Boolean).join('\n');
+
+  // Gemini (free) may phrase it more warmly; every fact and amount is checked, the template is the fallback.
+  const allowed = [piece.price, String(piece.priceEgp)].join(' ');
+  const live = await generateJson({
+    name: 'product details',
+    system: [
+      `You are the best saleswoman of ${brand}, a women's modest-fashion shop in Egypt, answering a woman who came from an ad on WhatsApp.`,
+      'Rewrite draft as ONE warm, persuasive message in Egyptian Arabic for a woman (feminine forms), keeping every fact of it exactly: the product name, the price (copy it exactly), material, measures, colours. Put the shipping teaser line (a small surprise in shipping for some governorates) in the MIDDLE as a hook, never with a number. Keep the product page link and the last line about the media sent below unchanged when present.',
+      'No question at all (the governorate question is added after it). No new facts, no discounts, no gifts, no delivery times, no other links, no phone numbers, never mention payment, and never mention a phone call. At most 3 emojis.',
+    ].join('\n'),
+    input: { draft: template, facts: piece },
+    schema: INTRO_SCHEMA,
+    effort: 'low',
+    timeoutMs: 30_000,
+    validate: (value) => {
+      const replyText = requireText(value, 'replyText', 900);
+      if (inventsPrice(replyText, allowed)) throw new UnusableOutputError('the details quoted an amount that is not the price');
+      if (!replyText.includes(piece.name.split(' ')[0])) throw new UnusableOutputError('the details lost the product name');
+      if (/[?؟]/.test(replyText)) throw new UnusableOutputError('the details asked a question');
+      if (CALL_WORDS.test(replyText) || PAYMENT_WORDS.test(replyText)) throw new UnusableOutputError('the details mentioned a call or payment');
+      if (foreignLinks(replyText, input.storeUrl ?? null).length) throw new UnusableOutputError('the details contained a link outside the store');
+      if (piece.url && !replyText.includes(piece.url)) throw new UnusableOutputError('the details dropped the product link');
+      if (sending && !replyText.includes('👇')) throw new UnusableOutputError('the details dropped the media line');
+      return { replyText };
+    },
+  }).catch(() => undefined);
+  const body = live?.data.replyText ?? template;
+  return {
+    ...input.free,
+    mode: live ? 'live' : 'deterministic',
+    ...(live ? { model: live.model, llmCalled: true } : {}),
+    replyText: `${body}\n${GOV_HOOK}`,
+    replySummary: `سألت على ${piece.name}: بعتنالها التفاصيل والسعر${canSend ? ` و${media.length} صور وفيديو` : ''}، وسألناها من أنهي محافظة.`,
+    suggestedLeadStatus: 'contacted',
+    keepText: true,
+    media,
+    introSlug: piece.slug,
+    notes: 'Product details flow: details, real photos, real video, colours card, governorate hook.',
+  };
+}
+
+async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<Reply> {
   const storeUrl = storeOrigin(thread.storeUrl ?? req.storeUrl) ?? undefined;
   const catalog = thread.catalog ?? (await catalogFor(storeUrl, thread.projectId));
   const flow = salesFlowOf({ industry: thread.industry ?? req.industry, storeUrl });
@@ -344,28 +626,56 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
   const messageText = String(req.messageText ?? '').slice(0, 4000);
   const price = usablePriceSummary(req.publicPriceSummary ?? thread.price) ?? usablePriceSummary(derivePriceSummary(catalog));
   /** Every amount the reply may say: the public price and the store's prices and shipping fees. */
-  const allowedAmounts = [price ?? '', catalogAmounts(catalog)].join('\n');
+  const shipTable = retail ? shippingTableFor(thread.slug ?? req.projectSlug) : null;
+  // Her place, once she named it in this chat: only then may a reply say a shipping price.
+  const herPlace = shipTable
+    ? [messageText, ...[...thread.history].reverse().filter((t) => t.from === 'customer').map((t) => t.text)].map((t) => placeIn(t, shipTable)).find(Boolean) ?? null
+    : null;
+  const herSubtotal = retail ? (productOf(messageText, productsFor(catalog, thread.slug ?? req.projectSlug, thread.brand || 'المتجر'))
+    ?? [...thread.history].reverse().filter((t) => t.from === 'customer').map((t) => productOf(t.text, productsFor(catalog, thread.slug ?? req.projectSlug, thread.brand || 'المتجر'))).find(Boolean))?.priceEgp ?? 0 : 0;
+  const herQuote = shipTable && herPlace ? quoteShipping(herPlace, shipTable, herSubtotal) : null;
+  /** Every amount the reply may say: the public price and the store's prices (and shipping only as the table allows). */
+  const allowedAmounts = shipTable
+    ? [price ?? '', productAmounts(catalog), herQuote ? [herQuote.baseEgp, herQuote.feeEgp, herQuote.next?.moreEgp ?? '', ...shipTable.orderTiers.map((t) => t.fromSubtotalEgp)].join(' ') : ''].join('\n')
+    : [price ?? '', catalogAmounts(catalog)].join('\n');
   const talking = thread.history.length > 0;
   const realPhotos = thread.realPhotos ?? [];
   const known = new Set(thread.photos.map((p) => p.id));
   const photosAll: Photo[] = [...thread.photos, ...realPhotos.filter((p) => !known.has(p.id)), ...storePhotos(catalog)];
 
   const wantsPhotos = asksForPhotos(messageText);
-  const build = ({ photoIds, keepText, ...parts }: ReplyParts): WhatsAppReplyResponse => {
+  // What this chat already got: the same photo or video is never sent twice.
+  const before = sentBefore(thread.history);
+  const fresh = (id: string) => !before.media.has(shortId(id));
+  const realVideos = thread.realVideos ?? [];
+  const build = ({ photoIds, keepText, media: plan, introSlug, ...parts }: ReplyParts): Reply => {
     // Photos only go out with a public address (WhatsApp fetches them), and never with a menu answer.
     const byId = new Map(photosAll.map((p) => [p.id, p]));
+    const videoById = new Map(realVideos.map((v) => [v.id, v]));
     const chosen = photoIds
-      ? photoIds.map((id) => byId.get(id)).filter((p): p is Photo => Boolean(p)).slice(0, MAX_PHOTOS)
-      : wantsPhotos ? photosFor(messageText, photosAll) : [];
-    const photos = parts.handledBy === 'menu_bot'
+      ? photoIds.map((id) => byId.get(id)).filter((p): p is Photo => Boolean(p)).filter((p) => fresh(p.id)).slice(0, MAX_PHOTOS)
+      : wantsPhotos ? photosFor(messageText, photosAll.filter((p) => fresh(p.id))) : [];
+    const imageOut = (p: Photo, caption = p.label) => {
+      if (p.url) return [{ id: p.id, url: p.url, path: p.url, caption }];
+      if (!config.publicMediaBaseUrl || !p.fileName) return [];
+      return [{ id: p.id, url: publicMediaUrl(p.fileName), path: `/media/${p.fileName}`, caption }];
+    };
+    const media: NonNullable<WhatsAppReplyResponse['media']> = parts.handledBy === 'menu_bot'
       ? []
-      : chosen.flatMap((p) => {
-          if (p.url) return [{ id: p.id, url: p.url, path: p.url, caption: p.label }];
-          if (!config.publicMediaBaseUrl || !p.fileName) return [];
-          return [{ id: p.id, url: publicMediaUrl(p.fileName), path: `/media/${p.fileName}`, caption: p.label }];
-        });
+      : plan
+        ? plan.filter((m) => fresh(m.id)).flatMap((m): NonNullable<WhatsAppReplyResponse['media']> => {
+            if (m.type === 'image') {
+              const p = byId.get(m.id);
+              return p ? imageOut(p, m.caption ?? p.label).map((x) => ({ type: 'image' as const, ...x })) : [];
+            }
+            const v = videoById.get(m.id);
+            if (!v || !config.publicMediaBaseUrl) return [];
+            return [{ type: 'video' as const, id: v.id, url: publicMediaUrl(v.fileName), path: `/media/${v.fileName}`, caption: m.caption ?? v.label }];
+          })
+        : chosen.flatMap((p) => imageOut(p)).map((x) => ({ type: 'image' as const, ...x }));
+    const photos = media.filter((m) => m.type === 'image').map(({ type: _type, ...p }) => p);
     // Promised photos that cannot go out (no public address for the media): a person sends them.
-    if (keepText && !photos.length) {
+    if (keepText && !plan && !photos.length) {
       parts = { ...parts, replyText: 'هبعتلك صورها الحقيقية هنا على واتساب في أقرب وقت 🌸', needsHuman: true, humanReason: 'عايزة صور على الطبيعة، والصور مش بتتبعت لوحدها دلوقتي. ابعتهالها إنت.' };
     }
     if (photos.length && parts.mode !== 'live' && !keepText) {
@@ -392,6 +702,8 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
       ...(target ? { alertPhoneTarget: target } : {}),
       llmCalled: parts.llmCalled ?? false,
       ...(photos.length ? { photos } : {}),
+      ...(plan && media.length ? { media } : {}),
+      ...(introSlug ? { introSlug } : {}),
     };
   };
 
@@ -452,6 +764,74 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
     });
   }
 
+  // Ad questions ("بكام ده؟", "عايزة أعرف تفاصيل ..."): the piece's details at once, its real photos, its real
+  // video and its colours card, and the governorate question as a hook (some governorates have a shipping offer).
+  const table = retail ? shippingTableFor(thread.slug ?? req.projectSlug) : null;
+  const pieces = retail ? productsFor(catalog, thread.slug ?? req.projectSlug, name) : [];
+  const lastOurs = [...thread.history].reverse().find((t) => t.from === 'business')?.text ?? '';
+  const escalating = detectHumanEscalation(messageText);
+  const customerSaid = thread.history.filter((t) => t.from === 'customer').map((t) => t.text);
+  const adText = [req.sourceAdText, req.sourceAdName].filter(Boolean).join(' ').slice(0, 600);
+  const midOrder = ORDER_STEPS.some((st) => st.key !== 'piece' && lastOurs.includes(st.ask)) || lastOurs.includes('أأكدلك الطلب');
+  const lastPiece = (): IntroProduct | null =>
+    productOf(messageText, pieces) ?? [...customerSaid].reverse().map((t) => productOf(t, pieces)).find(Boolean) ?? (adText ? productOf(adText, pieces) : null) ?? null;
+  const free = { handledBy: 'claude_ai', menuSelection: 'free_text' } as const;
+
+  if (retail && table && !escalating) {
+    // She names her governorate (after the hook, or asking about shipping): the real price and her offer.
+    const place = placeIn(messageText, table);
+    if (place && (lastOurs.includes(GOV_HOOK) || SHIPPING_Q.test(messageText) || /ساكن|من محافظ|انا من|أنا من|انا في|أنا في/.test(messageText))) {
+      const piece = lastPiece();
+      const quote = quoteShipping(place, table, piece?.priceEgp ?? 0);
+      const steer = piece ? `تحبي أسجلك ${piece.name}؟ قوليلي بس اللون اللي عاجبك 🌸` : ASK_NEED;
+      if (!quote) {
+        return build({
+          ...free, mode: 'deterministic', photoIds: [],
+          replyText: `${place.name} الفريق هيأكدلك سعر الشحن ليها هنا على واتساب في أقرب وقت 🌸\n${steer}`,
+          replySummary: `من ${place.name}: الشحن ليها مش في الجدول، والفريق يأكده.`,
+          suggestedLeadStatus: 'qualified', needsHuman: true,
+          humanReason: `عميلة من ${place.name}، والشحن ليها مش في جدول الشحن. أكدلها السعر على واتساب.`,
+          notes: 'Shipping: a place the table does not price.',
+        });
+      }
+      return build({
+        ...free, mode: 'deterministic', photoIds: [],
+        replyText: `${shippingLine(quote, table)}\n${steer}`,
+        replySummary: `من ${place.kind === 'area' ? `${place.name} (${place.governorate})` : place.governorate}: الشحن ${quote.feeEgp} جنيه بدل ${quote.baseEgp}${piece ? `، بتسأل على ${piece.name}` : ''}.`,
+        suggestedLeadStatus: 'qualified',
+        notes: 'Shipping from the brand table (shipping.json), with the offer.',
+      });
+    }
+  }
+
+  if (retail && pieces.length && !escalating && !midOrder && !asksForRealPhotos(messageText) && !asksForStudioPhotos(messageText)) {
+    const named = productOf(messageText, pieces);
+    const fromAd = !named && adText ? productOf(adText, pieces) : null;
+    const asking = asksAbout(messageText);
+    const earlier = !named && !fromAd && asking ? [...customerSaid].reverse().map((t) => productOf(t, pieces)).find(Boolean) ?? null : null;
+    const piece = named ?? fromAd ?? earlier;
+    if (piece && !before.products.has(piece.slug) && (asking || fromAd || named)) {
+      return build(await productIntro({ piece, brand: name, talking, realPhotos, realVideos, storeUrl, free }));
+    }
+    if (!piece && wantsPriceOrDetails(messageText) && !SHIPPING_Q.test(messageText) && !customerSaid.some((t) => productOf(t, pieces))) {
+      return build({
+        ...free, mode: 'deterministic', photoIds: [],
+        replyText: 'أكيد يا قمر 🌸 قوليلي بس أنهي قطعة عاجباكي (خمار، نقاب، طقم ولا طرحة)؟ وأبعتلك سعرها وصورها الحقيقية وفيديو ليها على الطبيعة 🎥',
+        replySummary: 'سألت على السعر أو التفاصيل من غير ما تقول القطعة، وسألناها عليها.',
+        suggestedLeadStatus: 'contacted', notes: 'Product unclear: one short question.',
+      });
+    }
+    // Shipping asked before she named her place: never a price yet, the question is the hook.
+    if (table && SHIPPING_Q.test(messageText) && !placeIn(messageText, table)) {
+      return build({
+        ...free, mode: 'deterministic', photoIds: [],
+        replyText: `الشحن بيفرق حسب المحافظة 🌸 ${GOV_HOOK}`,
+        replySummary: 'سألت على الشحن، وسألناها من أنهي محافظة.',
+        suggestedLeadStatus: 'contacted', notes: 'Shipping: governorate first.',
+      });
+    }
+  }
+
   // Real photos ("على الطبيعة"): the owner's own photos of the piece she means, never the website pictures.
   if (retail && !detectHumanEscalation(messageText) && (asksForRealPhotos(messageText) || asksForStudioPhotos(messageText))) {
     const products = catalog?.products.length
@@ -472,6 +852,11 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
       return build({ ...photoReply, replyText: 'من عيوني 🌸 تحبي تشوفي صور أنهي قطعة بالظبط؟', replySummary: 'طلبت صور على الطبيعة، وسألناها لأنهي قطعة.', suggestedLeadStatus: 'contacted', photoIds: [] });
     }
     const product = products.find((p) => p.slug === plan.slug)!;
+    if (plan.kind === 'send' && !plan.photos.some((p) => fresh(p.id))) {
+      return build({ ...photoReply, photoIds: [],
+        replyText: `كل الصور الحقيقية اللي عندي لـ${product.name} بعتهالك فوق 🌸 عجبك لون معين؟`,
+        replySummary: `طلبت صور ${product.name} على الطبيعة تاني، وكانت اتبعتت قبل كده.`, suggestedLeadStatus: 'contacted' });
+    }
     if (plan.kind === 'none') {
       return build({
         ...photoReply,
@@ -490,11 +875,10 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
   }
 
   // 2. Rules that hold with and without a model.
-  const escalation = detectHumanEscalation(messageText);
+  const escalation = escalating;
   const dealReady = detectDealReady(messageText);
   const wantsPrice = asksForPrice(messageText);
   const summary = `كتب: "${messageText.replace(/\s+/g, ' ').trim().slice(0, 80)}"`;
-  const free = { handledBy: 'claude_ai', menuSelection: 'free_text' } as const;
   const template = {
     ...free,
     mode: 'demo',
@@ -519,10 +903,12 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
   const live = await generateJson({
     name: 'whatsapp reply',
     system: (retail ? retailPrompt(name, storeUrl) : b2bPrompt(name)) +
+      (shipTable ? `\n${SHIPPING_RULE}` : '') +
       (elsewhere ? `\nThis conversation is on ${req.channel === 'instagram' ? 'Instagram' : 'Facebook Messenger'}, not WhatsApp: say "هنا في الشات" instead of "هنا على واتساب".` : ''),
     input: {
       publicPriceSummary: price,
-      ...(catalog ? { store: storeBrief(catalog) } : {}),
+      ...(catalog ? { store: shipTable ? withoutShipping(storeBrief(catalog)) : storeBrief(catalog) } : {}),
+      ...(shipTable ? { shippingForHer: herQuote ? shippingLine(herQuote, shipTable) : herPlace ? `${herPlace.name}: not in the table, the team confirms it here` : null } : {}),
       businessBrain: brainFor(thread.slug ?? req.projectSlug),
       knownAnswers: retail ? faqFor(thread.slug ?? req.projectSlug, messageText) : [],
       productFacts: thread.facts,
@@ -594,7 +980,7 @@ async function answer(req: WhatsAppReplyRequest, thread: Thread): Promise<WhatsA
   }
   if (retail) {
     // The shop's ladder: answer from the catalog, take the order detail by detail, confirm.
-    const step = retailReply({ brand: name, price, facts: thread.facts, history: thread.history, message: messageText, shop: shopInfo(catalog) });
+    const step = retailReply({ brand: name, price, facts: thread.facts, history: thread.history, message: messageText, shop: shopInfo(catalog, shipTable, herSubtotal) });
     const exchangeOrOrder = /(استبدال|تبديل|ترجيع|مرتجع|طلبي|اوردر|أوردر|رقم الطلب|تتبع)/.test(messageText);
     return build({
       ...template,

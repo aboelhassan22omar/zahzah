@@ -9,6 +9,7 @@ import { LEAD_STATUS, LEAD_STATUSES, MENU_CHOICE, dealClosed, said } from './wha
 import { LeadRow, WaitingRow } from './whatsapp/LeadRow';
 import { ReplyTester } from './whatsapp/ReplyTester';
 import { StoreOrders } from './whatsapp/StoreOrders';
+import { BotSwitch } from './whatsapp/BotSwitch';
 
 const FIRST_WAITING = 5;
 const FIRST_PAGE = 10;
@@ -34,6 +35,8 @@ export default function WhatsAppLeadsView() {
         description="كل اللي كلموك على واتساب. اللي محتاجك ترد عليه بنفسك هتلاقيه فوق."
         actions={<Button icon={MessagesSquare} onClick={() => setTesting(true)}>{tr('Try the auto-reply', 'جرّب الرد التلقائي')}</Button>}
       />
+
+      <BotSwitch />
 
       {leads.length === 0 && orders.length === 0 ? (
         <Panel flush>

@@ -100,6 +100,11 @@ export interface WhatsAppReplyRequest {
   customerName?: string;
   messageText: string;
   sourceAdName?: string;
+  /**
+   * The ad she came from (Click-to-WhatsApp / Messenger ad referral: headline and body), when the webhook has it.
+   * The product it names counts as the product she asks about.
+   */
+  sourceAdText?: string;
   languageHint?: 'ar' | 'en';
   dealAlertPhone?: string;
   escalationPhone?: string;
@@ -113,6 +118,8 @@ export interface WhatsAppReplyRequest {
   storeUrl?: string;
   /** Where the customer wrote (default WhatsApp). Messenger and Instagram use the same seller (workflow 06). */
   channel?: 'whatsapp' | 'messenger' | 'instagram';
+  /** The webhook's message id: a repeated delivery of the same message makes one draft (claude/replyMode.ts). */
+  messageId?: string;
 }
 
 export interface WhatsAppReplyResponse {
@@ -137,12 +144,29 @@ export interface WhatsAppReplyResponse {
    */
   photos?: Array<{ id: string; url: string; path: string; caption: string }>;
   /**
+   * Everything to send after the text, in order (images and videos): the real photos, then the real video, then
+   * the colours card. When present the workflows send this instead of photos (which holds its images only).
+   */
+  media?: Array<{ type: 'image' | 'video'; id: string; url: string; path: string; caption: string }>;
+  /**
    * The message came from one of the owner's alert numbers (channel "whatsapp" only): replyText holds his
    * waiting alerts or a short status, no lead is saved and nothing is escalated (alerts/ownerAlerts.ts).
    */
   isOwner?: boolean;
   /** How many waiting owner alerts this reply delivers. */
   ownerAlertsDelivered?: number;
+  /**
+   * false = send nothing to the customer (the channel's switch is off or draft, claude/replyMode.ts). Workflows 03
+   * and 06 send only when this is true and the channel is live. Missing (old backend) counts as not to send.
+   */
+  deliver?: boolean;
+  replyMode?: 'off' | 'draft' | 'live';
+  /** What the message is about (routine question, complaint, order or money change, private details...). */
+  category?: string;
+  /** The kept draft (draft mode). */
+  draftId?: string;
+  /** The same message was delivered before: no new draft. */
+  duplicate?: boolean;
 }
 
 export interface ImageGenerationRequest {

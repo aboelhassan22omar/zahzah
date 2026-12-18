@@ -958,6 +958,85 @@ test('real photos («على الطبيعة»): the bot sends the originals untou
   }
 });
 
+test('ad question («بكام الطقم الماليزي؟»): details, real photos, the real video and the colours card in one turn, governorate hook, no repeats', async () => {
+  const { ensureFirstProject } = await import('./repo/firstProject.js');
+  const { importRealPhotos } = await import('./store/realPhotos.js');
+  const { importRealVideos } = await import('./store/realVideos.js');
+  const { GOV_HOOK } = await import('./claude/salesBot.engine.js');
+  const { productForPost } = await import('./repo/media.js');
+  const { brandKitFor } = await import('./media/brandKit.js');
+  const saved = { demoMode: config.demoMode, publicMediaBaseUrl: config.publicMediaBaseUrl };
+  try {
+    Object.assign(config, { demoMode: false, publicMediaBaseUrl: 'https://zahzah.example' });
+    await query(`DELETE FROM data_migrations WHERE id = 'first-project-dar-al-amira'`);
+    await ensureFirstProject();
+    const [amira] = await query(`SELECT id FROM projects WHERE slug = 'dar-al-amira'`);
+    // The seller's own flow (memory of what was sent) is what a live channel does.
+    await query(`INSERT INTO bot_reply_modes (project_id, channel, mode) VALUES ($1, 'whatsapp', 'live') ON CONFLICT (project_id, channel) DO UPDATE SET mode = 'live'`, [amira.id]);
+    await importRealPhotos();
+    assert.ok((await importRealVideos()) > 0, 'the cleaned videos join the library');
+    assert.equal(await importRealVideos(), 0, 'each video is imported once');
+    const videos = await query(`SELECT file_name, note, media_type, size_bytes FROM library_items WHERE project_id = $1 AND note LIKE 'real-video:%'`, [amira.id]);
+    assert.ok(videos.length >= 7 && videos.every((v) => v.media_type === 'video' && Number(v.size_bytes) <= 16 * 1024 * 1024));
+    assert.ok(!videos.some((v) => /unmatched/.test(String(v.note))), 'footage of an unnamed product is not imported');
+
+    const ask = (messageText: string) => call('POST', '/api/whatsapp/reply', { projectId: amira.id, fromPhone: '+201099990093', channel: 'whatsapp', messageText });
+    const first = await ask('بكام الطقم الماليزي؟');
+    assert.equal(first.status, 200);
+    const text = first.body.replyText as string;
+    assert.match(text, /الطقم الماليزي/);
+    assert.match(text, /350 جنيه/, 'the real price from the catalog');
+    assert.ok(text.trim().endsWith(GOV_HOOK), `ends with the governorate hook: ${text}`);
+    assert.equal((text.match(/[?؟]/g) ?? []).length, 1, 'one question only');
+    assert.doesNotMatch(text, /(هنكلمك|هيكلمك|نتصل|هتصل|مكالم|اتصال)/, 'no call words');
+    assert.doesNotMatch(text, /(دفع|كاش|فودافون|انستاباي|فيزا)/, 'no payment talk');
+    assert.doesNotMatch(text, /\b(75|80|65|70|115|155|185)\b/, 'no shipping price before her governorate');
+    const media = first.body.media as Array<{ type: string; id: string; url: string; caption: string }>;
+    assert.ok(media?.length >= 3, JSON.stringify(first.body));
+    const kinds = media.map((m) => m.type).join(',');
+    assert.match(kinds, /^(image,)+video,image$/, `photos, then the video, then the colours card: ${kinds}`);
+    assert.ok(media.filter((m) => m.type === 'image').length - 1 <= 4, 'up to 4 real photos');
+    const video = media.find((m) => m.type === 'video')!;
+    assert.match(video.url, /^https:\/\/zahzah\.example\/media\/real-dar-al-amira-video-khimar-malaysian-set-[a-z0-9.-]+\.mp4$/);
+    const served = await fetch(`${base}/media/${video.url.split('/media/')[1]}`);
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get('content-type'), 'video/mp4');
+    await served.arrayBuffer();
+    assert.match(media.at(-1)!.url, /palette/);
+    assert.match(media.at(-1)!.caption, /ألوان/);
+    for (const m of media) assert.match(m.url, /^https:\/\/zahzah\.example\/media\/real-dar-al-amira-/);
+    assert.deepEqual((first.body.photos as Array<{ id: string }>).map((p) => p.id), media.filter((m) => m.type === 'image').map((m) => m.id), 'photos = the images, for old clients');
+
+    // She answers the hook: her governorate's real price and the offer.
+    const cairo = await ask('القاهرة');
+    assert.match(cairo.body.replyText, /بدل 75 جنيه هيبقى الشحن 65 بس/);
+    assert.equal(cairo.body.media, undefined);
+
+    // The second question about the same piece: no media sent again.
+    const second = await ask('طب هو الخامة بتاعته إيه؟');
+    const again = [...(second.body.media ?? []), ...(second.body.photos ?? [])].map((m: { id: string }) => m.id);
+    assert.ok(again.every((id: string) => !media.some((m) => m.id === id)), 'nothing sent twice');
+    assert.doesNotMatch(second.body.replyText, /(هنكلمك|هيكلمك|نتصل|مكالم)/);
+    const photosAgain = await ask('ممكن صور على الطبيعة للطقم الماليزي؟');
+    const repeated = (photosAgain.body.photos ?? []).filter((ph: { id: string }) => media.some((m) => m.id === ph.id));
+    assert.deepEqual(repeated, [], 'the real photos are not sent twice');
+
+    const shorouk = await ask('لا انا في الشروق');
+    assert.match(shorouk.body.replyText, /الشروق.*بدل 80 جنيه هيبقى الشحن 70 بس/s);
+    const sinai = await ask('انا من العريش');
+    assert.equal(sinai.body.needsHuman, true, 'North Sinai is not in the table: the team confirms');
+    assert.doesNotMatch(sinai.body.replyText, /\d{2,3} جنيه/);
+
+    // Real media never goes into posts or reels.
+    const kit = brandKitFor({ slug: 'dar-al-amira', name: 'دار الأميرة' });
+    const offline = { ...kit, assets: { ...kit.assets!, store: undefined } };
+    const piece = await productForPost({ kit: offline, projectId: amira.id, text: 'الطقم الماليزي شريطة', seed: 'v', maxShots: 9 });
+    for (const shot of piece!.shots) assert.doesNotMatch(shot.path, /real-(photos|videos)|[\\/]real-|\.mp4$/);
+  } finally {
+    Object.assign(config, saved);
+  }
+});
+
 test('one-time content reset: every post and its media files go, everything else stays, once', async () => {
   const { resetContentOnce, refillQueue, renderStem, CONTENT_RESET_MARKER } = await import('./repo/contentReset.js');
   assert.equal(renderStem('https://zahzah.aurexis.cc/media/dar-al-amira-1797091452949-061a9d-reel.mp4'), 'dar-al-amira-1797091452949-061a9d');
@@ -1059,4 +1138,95 @@ test('one-time content reset: every post and its media files go, everything else
     await query(`UPDATE projects SET daily_posts_target = $2, daily_videos_target = $3 WHERE id = $1`, [project.id, targets.daily_posts_target, targets.daily_videos_target]);
     if (others.length) await query(`UPDATE projects SET status = 'active' WHERE id = ANY($1::uuid[])`, [others.map((o) => o.id)]);
   }
+});
+
+test('bot switch: draft by default, kept once per message, only the owner turns a channel live', async () => {
+  const [project] = await query(`SELECT id FROM projects WHERE status = 'active' ORDER BY created_at LIMIT 1`);
+  const service = { 'X-Service-Token': 'test-service-token' };
+  await query(`DELETE FROM bot_reply_modes WHERE project_id = $1`, [project.id]);
+  const ask = (messageText: string, messageId: string, channel = 'whatsapp') =>
+    call('POST', '/api/whatsapp/reply', { projectId: project.id, fromPhone: '+201099990555', channel, messageText, messageId }, service);
+  const first = await ask('بكام؟', 'wamid.draft-1');
+  assert.equal(first.status, 200);
+  assert.deepEqual([first.body.deliver, first.body.replyMode, first.body.needsHuman], [false, 'draft', true]);
+  assert.ok(first.body.draftId);
+  // The same delivery again: the same draft, not a second one.
+  const repeat = await ask('بكام؟', 'wamid.draft-1');
+  assert.equal(repeat.body.draftId, first.body.draftId);
+  assert.equal(repeat.body.duplicate, true);
+  // Draft keeps only her message in the chat memory, never the reply she did not get.
+  const memory = await query(`SELECT direction FROM whatsapp_messages WHERE project_id = $1 AND phone = '+201099990555'`, [project.id]);
+  assert.ok(memory.length >= 1 && memory.every((m) => m.direction === 'in'));
+  const bot = await call('GET', `/api/projects/${project.id}/bot`);
+  assert.equal(bot.status, 200);
+  assert.deepEqual(bot.body.switches.map((s: { channel: string; mode: string }) => `${s.channel}:${s.mode}`), ['whatsapp:draft', 'messenger:draft', 'instagram:draft', 'tiktok:off']);
+  assert.equal(bot.body.drafts.filter((d: { id: string }) => d.id === first.body.draftId).length, 1);
+
+  // n8n cannot flip the switch; live needs the owner's confirmation; TikTok stays off.
+  assert.equal((await call('POST', `/api/projects/${project.id}/bot/switch`, { channel: 'whatsapp', mode: 'live', confirm: true }, service)).status, 403);
+  await rejected('POST', `/api/projects/${project.id}/bot/switch`, 409, { channel: 'whatsapp', mode: 'live' });
+  await rejected('POST', `/api/projects/${project.id}/bot/switch`, 409, { channel: 'tiktok', mode: 'draft' });
+  await rejected('POST', `/api/projects/${project.id}/bot/switch`, 400, { channel: 'whatsapp', mode: 'loud' });
+  const on = await call('POST', `/api/projects/${project.id}/bot/switch`, { channel: 'whatsapp', mode: 'live', confirm: true });
+  assert.equal(on.status, 200);
+  const live = await ask('بكام؟', 'wamid.live-1');
+  assert.deepEqual([live.body.deliver, live.body.replyMode], [true, 'live']);
+  // Live still hands a money or order change to the owner.
+  const refund = await ask('عايزة الغي الطلب وترجعولي فلوسي', 'wamid.live-2');
+  assert.deepEqual([refund.body.deliver, refund.body.needsHuman, refund.body.category], [true, true, 'transaction']);
+  const audit = await query(`SELECT actor, detail FROM autopilot_audit WHERE action = 'bot_reply_mode' AND workspace = $1`, [project.id]);
+  assert.ok(audit.some((a) => a.actor === 'owner' && a.detail.mode === 'live'));
+  // Off: no reply prepared at all.
+  await call('POST', `/api/projects/${project.id}/bot/switch`, { channel: 'messenger', mode: 'off' });
+  const off = await ask('بكام؟', 'mid.off-1', 'messenger');
+  assert.deepEqual([off.body.deliver, off.body.replyText, off.body.replyMode], [false, '', 'off']);
+  // Drafts are marked by the owner.
+  const used = await call('POST', `/api/projects/${project.id}/bot/drafts/${first.body.draftId}`, { status: 'used' });
+  assert.equal(used.status, 200);
+  await rejected('POST', `/api/projects/${project.id}/bot/drafts/${MISSING_ID}`, 404, { status: 'used' });
+  await query(`DELETE FROM bot_reply_modes WHERE project_id = $1`, [project.id]);
+});
+
+test('insights: workspace membership on the server, one shared free cap in Postgres, test report never claims a sender', async () => {
+  const { PgStore } = await import('./insights/store.js');
+  const service = { 'X-Service-Token': 'test-service-token' };
+  const list = await call('GET', '/api/insights/workspaces');
+  assert.deepEqual(list.body.workspaces.map((w: { slug: string }) => w.slug), ['dar-al-amira']);
+  assert.equal((await call('GET', '/api/insights/fixture-isolation')).status, 403, 'not a member');
+  assert.equal((await call('GET', '/api/insights/fixture-isolation', undefined, service)).status, 403, 'no service access');
+  assert.equal((await call('GET', '/api/insights/nope')).status, 404);
+  const overview = await call('GET', '/api/insights/dar-al-amira');
+  assert.equal(overview.status, 200);
+  assert.equal(overview.body.providers.tavily.configured, false);
+  assert.equal(overview.body.providers.email.configured, false);
+  // No Tavily key: the scout says so and spends nothing.
+  const run = await call('POST', '/api/insights/dar-al-amira/scout/run', {});
+  assert.equal(run.body.status, 'not_configured');
+  // The test report without a sender: kept, never "sent".
+  const test1 = await call('POST', '/api/insights/dar-al-amira/report/test', {});
+  assert.equal(test1.status, 200);
+  assert.equal(test1.body.delivery.status, 'no_sender');
+  assert.match(test1.body.report.subject, /^\[ZAHZAH\] Daily report \| \d{4}-\d{2}-\d{2}$/);
+  assert.doesNotMatch(test1.body.report.text, /\+20\d{9,}|01\d{9}/);
+  // The ads report from the labelled fixtures, read-only.
+  const fixtures = path.join(repoRoot, 'backend/config/fixtures');
+  const ads = await call('POST', '/api/insights/dar-al-amira/ads/report', {
+    metaCsv: fs.readFileSync(path.join(fixtures, 'FIXTURE-meta-ads-export.csv'), 'utf8'),
+    ordersCsv: fs.readFileSync(path.join(fixtures, 'FIXTURE-store-orders.csv'), 'utf8'),
+  });
+  assert.equal(ads.status, 200);
+  assert.equal(ads.body.contribution.breakEvenRoas, null, 'costs are not given yet for the real workspace');
+  await rejected('POST', '/api/insights/dar-al-amira/ads/report', 400, { metaCsv: '' });
+  // Switches: owner only.
+  assert.equal((await call('POST', '/api/insights/dar-al-amira/switch', { target: 'scout', paused: true }, service)).status, 403);
+  const paused = await call('POST', '/api/insights/dar-al-amira/switch', { target: 'scout', paused: true });
+  assert.equal(paused.body.switches.scout, true);
+  await call('POST', '/api/insights/dar-al-amira/switch', { target: 'scout', paused: false });
+  // The shared cap holds when reservations race.
+  const store = new PgStore();
+  const results = await Promise.all(Array.from({ length: 12 }, () => store.reserve('tavily-test', '2026-12', 5)));
+  assert.equal(results.filter((r) => r.ok).length, 5);
+  assert.deepEqual(await store.usage('tavily-test', '2026-12'), { used: 5, cap: 5 });
+  assert.equal(await store.claim('dar-al-amira', 'report-delivery', 'daily:2026-12-18', {}), true);
+  assert.equal(await store.claim('dar-al-amira', 'report-delivery', 'daily:2026-12-18', {}), false, 'a restart cannot send twice');
 });

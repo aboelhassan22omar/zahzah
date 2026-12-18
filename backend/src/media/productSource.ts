@@ -399,7 +399,8 @@ const BAKED_CATALOG = /[\\/]assets[\\/]brands[\\/][a-z0-9-]+[\\/]catalog[\\/]/i;
  */
 export function isStudioPicture(file: string): boolean {
   const full = path.resolve(file);
-  if (/[\\/]real-photos[\\/]/i.test(full) || /^(real|lib)-/i.test(path.basename(full))) return false;
+  if (/[\\/]real-(photos|videos)[\\/]/i.test(full) || /^(real|lib)-/i.test(path.basename(full))) return false;
+  if (/\.(mp4|mov|webm)$/i.test(full)) return false;
   return full.startsWith(path.resolve(CACHE_DIR) + path.sep) || BAKED_CATALOG.test(full);
 }
 

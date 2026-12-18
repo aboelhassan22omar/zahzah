@@ -31,6 +31,8 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
 COPY sql ./sql
 COPY assets ./assets
+# Workspaces for the read-only insights jobs (src/insights/workspaces.ts) and their labelled fixtures.
+COPY config ./config
 RUN mkdir -p /app/output
 
 EXPOSE 4000

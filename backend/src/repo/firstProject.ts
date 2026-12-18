@@ -17,7 +17,12 @@ const PHONES_MARKER = 'phones-normalized-v1';
 /** The store's own palette (al-amira.aurexis.cc): plum, with gold as the second colour. Velvet #1c0418 has no field. */
 export const DAR_AL_AMIRA = {
   storeUrl: 'https://al-amira.aurexis.cc',
-  fbPageUrl: 'https://www.facebook.com/share/1CPtoaaukm/',
+  fbPageUrl: 'https://www.facebook.com/profile.php?id=100063897318369',
+  /** The owner's alert phone (2026-12-13): store orders, hand-offs, deals and the Friday report. */
+  alertPhone: '+201027106957',
+  igProfileUrl: 'https://www.instagram.com/mohgabat511',
+  tiktokHandle: '@_elmo7gabat_',
+  tiktokProfileUrl: 'https://www.tiktok.com/@_elmo7gabat_',
   brandColor: '#4c0640',
   brandAccent: '#e7c48a',
   /** One order: a piece of 270 to 550 EGP, often two. The media buyer reads it. */
@@ -41,12 +46,42 @@ export async function ensureFirstProject(): Promise<void> {
         avgDealValueEgp: DAR_AL_AMIRA.avgDealValueEgp,
         storeUrl: DAR_AL_AMIRA.storeUrl,
         fbPageUrl: DAR_AL_AMIRA.fbPageUrl,
+        igProfileUrl: DAR_AL_AMIRA.igProfileUrl,
+        tiktokHandle: DAR_AL_AMIRA.tiktokHandle,
+        tiktokProfileUrl: DAR_AL_AMIRA.tiktokProfileUrl,
       });
       console.log('[projects] created the first project: دار الأميرة للحجاب والنقاب');
     }
     await query(`INSERT INTO data_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`, [MARKER]);
   }
   await upgradeDarAlAmira();
+  await setDarAlAmiraContacts();
+}
+
+/** v2 adds Instagram (@MOHGABAT511), v3 TikTok (@_elmo7gabat_); every step only fills what is still empty, so a rerun is safe. */
+const CONTACTS_MARKER = 'dar-al-amira-contacts-v3';
+const OLD_FB_PAGE_URL = 'https://www.facebook.com/share/1CPtoaaukm/';
+
+/**
+ * The owner's real Page link, Instagram and TikTok profiles and alert phone (2026-12-13), once. The link replaces only the old share
+ * link or an empty one; each phone is set only where it is still empty: what the owner typed stays.
+ */
+async function setDarAlAmiraContacts(): Promise<void> {
+  const [{ done }] = await query(`SELECT EXISTS (SELECT 1 FROM data_migrations WHERE id = $1) AS done`, [CONTACTS_MARKER]);
+  if (done) return;
+  await query(
+    `UPDATE projects SET
+       fb_page_url = CASE WHEN fb_page_url IS NULL OR fb_page_url IN ('', $1) THEN $2 ELSE fb_page_url END,
+       deal_alert_phone = COALESCE(NULLIF(deal_alert_phone, ''), $3),
+       escalation_phone = COALESCE(NULLIF(escalation_phone, ''), $3),
+       weekly_digest_phone = COALESCE(NULLIF(weekly_digest_phone, ''), $3),
+       ig_profile_url = COALESCE(NULLIF(ig_profile_url, ''), $4),
+       tiktok_handle = COALESCE(NULLIF(tiktok_handle, ''), $5),
+       tiktok_profile_url = COALESCE(NULLIF(tiktok_profile_url, ''), $6)
+     WHERE slug = 'dar-al-amira'`,
+    [OLD_FB_PAGE_URL, DAR_AL_AMIRA.fbPageUrl, DAR_AL_AMIRA.alertPhone, DAR_AL_AMIRA.igProfileUrl, DAR_AL_AMIRA.tiktokHandle, DAR_AL_AMIRA.tiktokProfileUrl]
+  );
+  await query(`INSERT INTO data_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`, [CONTACTS_MARKER]);
 }
 
 /**

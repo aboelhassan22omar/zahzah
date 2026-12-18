@@ -41,6 +41,10 @@ const phone = await import('./lib/phone.js');
 const store = await import('./store/storeCatalog.js');
 const orders = await import('./store/storeOrders.js');
 const real = await import('./store/realPhotos.js');
+const shipping = await import('./store/shipping.js');
+const realVideos = await import('./store/realVideos.js');
+const wa = await import('./claude/whatsappService.js');
+const productSource = await import('./media/productSource.js');
 const seller = await import('./claude/salesBot.engine.js');
 const radar = await import('./intel/competitorRadar.js');
 const alerts = await import('./alerts/ownerAlerts.js');
@@ -309,6 +313,94 @@ async function testStore(): Promise<void> {
   (config as { storeWebhookSecret: string }).storeWebhookSecret = '';
   assert.equal(orders.storeTokenMatches('Bearer '), false, 'no secret set: every order is refused');
   (config as { storeWebhookSecret: string }).storeWebhookSecret = secret;
+}
+
+/** The owner's shipping table: governorates, areas and spellings, the 10-pound offer and the order-value tiers. */
+async function testShipping(): Promise<void> {
+  const table = shipping.shippingTableFor('dar-al-amira');
+  assert.ok(table, 'dar-al-amira has shipping.json');
+  const at = (text: string) => shipping.placeIn(text, table);
+  const cases: Array<[string, string, number | undefined, string]> = [
+    ['القاهرة', 'القاهرة', 75, 'governorate'],
+    ['انا من القاهره', 'القاهرة', 75, 'governorate'],
+    ['ساكنة في التجمع الخامس', 'القاهرة', 75, 'governorate'],
+    ['مدينة نصر', 'القاهرة', 75, 'governorate'],
+    ['الجيزه', 'الجيزة', 75, 'governorate'],
+    ['٦ أكتوبر', 'الجيزة', 75, 'governorate'],
+    ['6 اكتوبر', 'الجيزة', 75, 'governorate'],
+    ['اسكندرية', 'الإسكندرية', 80, 'governorate'],
+    ['الاسكندريه', 'الإسكندرية', 80, 'governorate'],
+    ['إسكندرية', 'الإسكندرية', 80, 'governorate'],
+    ['من الشرقيه', 'الشرقية', 80, 'governorate'],
+    ['بالمنصورة', 'الدقهلية', 80, 'governorate'],
+    ['شبرا الخيمة', 'القليوبية', 80, 'governorate'],
+    ['اسيوط', 'أسيوط', 115, 'governorate'],
+    ['بني سويف', 'بني سويف', 115, 'governorate'],
+    ['الاقصر', 'الأقصر', 155, 'governorate'],
+    ['اسوان', 'أسوان', 155, 'governorate'],
+    ['مرسى مطروح', 'مطروح', 155, 'governorate'],
+    ['الغردقة', 'البحر الأحمر', 155, 'governorate'],
+    ['انا في الشروق', 'القاهرة', 80, 'area'],
+    ['مدينتي', 'القاهرة', 80, 'area'],
+    ['العبور', 'القاهرة', 80, 'area'],
+    ['مدينة بدر', 'القاهرة', 80, 'area'],
+    ['الحوامديه', 'الجيزة', 80, 'area'],
+    ['البدرشين', 'الجيزة', 80, 'area'],
+    ['الساحل الشمالي', 'مطروح', 155, 'area'],
+    ['شرم الشيخ', 'جنوب سيناء', 185, 'area'],
+    ['دهب', 'جنوب سيناء', 185, 'area'],
+    ['جنوب سيناء', 'جنوب سيناء', 185, 'governorate'],
+    ['العريش', 'شمال سيناء', undefined, 'unpriced'],
+    ['شمال سيناء', 'شمال سيناء', undefined, 'unpriced'],
+  ];
+  for (const [text, gov, price, kind] of cases) {
+    const place = at(text);
+    assert.ok(place, text);
+    assert.deepEqual([place!.governorate, place!.priceEgp, place!.kind], [gov, price, kind], text);
+  }
+  for (const none of ['عايزة الطقم الماليزي', 'تمام', 'بكام؟', 'سيناء']) assert.equal(at(none), null, none);
+
+  // The offer: always the table price minus 10 below 1000; half from 1000; free from 2000.
+  const cairo = at('القاهرة')!;
+  const q = (subtotal: number) => shipping.quoteShipping(at('اسكندرية')!, table!, subtotal)!;
+  assert.deepEqual([q(0).feeEgp, q(999).feeEgp, q(1000).feeEgp, q(1999).feeEgp, q(2000).feeEgp], [70, 70, 40, 40, 0]);
+  assert.deepEqual([q(999).why, q(1000).why, q(2000).why], ['offer', 'half', 'free']);
+  assert.deepEqual(q(900).next, { moreEgp: 100, feeEgp: 40, free: false });
+  assert.deepEqual(q(1700).next, { moreEgp: 300, feeEgp: 0, free: true });
+  assert.equal(q(2000).next, undefined);
+  const line = shipping.shippingLine(shipping.quoteShipping(cairo, table!, 350)!, table!);
+  assert.match(line, /بدل 75 جنيه هيبقى الشحن 65 بس/);
+  assert.match(line, /مدينتي\/الشروق\/العبور\/مدينة بدر\/مدينة المستقبل الشحن 70 بعد العرض/);
+  assert.match(shipping.shippingLine(q(900), table!), /لو زودتي قطعة بـ100 جنيه بس الشحن هيبقى بنص التمن/);
+  assert.match(shipping.shippingLine(q(1000), table!), /بدل 80 جنيه هيبقى 40 جنيه بس/);
+  assert.match(shipping.shippingLine(q(2000), table!), /الشحن عليكي مجاني/);
+  assert.equal(shipping.quoteShipping(at('العريش')!, table!, 0), null, 'no made-up price for North Sinai');
+  assert.doesNotMatch(line, /(هنكلمك|هيكلمك|نتصل|مكالم|دفع|كاش)/);
+}
+
+/** The cleaned real videos: one per catalogue product at most 16 MB, never studio pictures, and the media memory. */
+async function testRealVideos(): Promise<void> {
+  const files = realVideos.realVideoFiles('dar-al-amira');
+  const slugs = new Set(files.map((f) => f.slug));
+  for (const slug of ['khimar-malaysian-set', 'khimar-french-mudarraj', 'ninja-pinless-set', 'royal-giant-cape', 'khimar-triangular-set', 'khimar-guipure-set', 'niqab-saqr-satin']) {
+    assert.ok(slugs.has(slug), `${slug} has a real video`);
+  }
+  assert.ok(!slugs.has(realVideos.UNMATCHED), 'unmatched footage is never attached to a product');
+  for (const f of files) {
+    assert.ok((await fs.stat(f.full)).size <= realVideos.MAX_REAL_VIDEO_BYTES, f.file);
+    assert.equal(productSource.isStudioPicture(f.full), false, `${f.file} never goes into posts or reels`);
+  }
+  // What went out is remembered in the saved turn, so the next reply never sends it again.
+  const note = wa.sentNote({ media: [
+    { type: 'image', id: '11111111-2222-3333-4444-555555555555', url: 'https://x/media/a.jpg', path: '/media/a.jpg', caption: 'صورة' },
+    { type: 'video', id: '66666666-7777-8888-9999-000000000000', url: 'https://x/media/b.mp4', path: '/media/b.mp4', caption: 'فيديو' },
+  ] }, 'khimar-malaysian-set');
+  assert.match(note, /اتبعت 1 صور وفيديو/);
+  const seen = wa.sentBefore([{ from: 'business', text: `أهلاً${note}` }, { from: 'customer', text: 'm:zzzz p:fake' }]);
+  assert.deepEqual([...seen.media], ['5555555555', '0000000000']);
+  assert.equal(seen.media.size, 2);
+  assert.ok(seen.products.has('khimar-malaysian-set'));
+  assert.ok(!seen.products.has('fake'), 'only our own turns count');
 }
 
 /** Every product of dar-al-amira has real photos in the folder, and no file marked as never-send is there. */
@@ -665,6 +757,8 @@ async function main(): Promise<void> {
   await check('online store: phones, catalog, links, the shop seller, orders', testStore);
   await check('real product photos', testRealPhotos);
   await check('real photos for every dar-al-amira product', testRealPhotoFolder);
+  await check('shipping table: governorates, areas, spellings, offer and order tiers', testShipping);
+  await check('real videos and the media memory of a chat', testRealVideos);
   await check('competitor radar facts, Gemini free-tier pacing, owner alert window', testRadarAndAlerts);
   await check('competitor audit and weekly digest', testIntel);
   await check('text layout', testTextLayout);

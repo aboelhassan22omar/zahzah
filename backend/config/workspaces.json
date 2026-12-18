@@ -1,0 +1,55 @@
+{
+  "note": "Workspaces for the read-only insights jobs (backend/src/insights). Dar Al-Amira is the only real one. A new brand is a new entry here, not new code. members: the dashboard logins allowed in (\"$OWNER_EMAIL\" = OWNER_EMAIL from .env). serviceAccess: n8n's service token may run its jobs. paused: kill switch for the whole workspace. accounts: the verified provider accounts whose events belong to it. costs: per-order costs for the ads report; null = not given yet (the report then says what is missing and shows no contribution or break-even). The fixture workspace is FAKE: it only exists to prove that one workspace never sees another's data.",
+  "workspaces": [
+    {
+      "slug": "dar-al-amira",
+      "label": "دار الأميرة",
+      "real": true,
+      "projectSlug": "dar-al-amira",
+      "members": ["$OWNER_EMAIL"],
+      "serviceAccess": true,
+      "paused": false,
+      "markets": [
+        { "code": "EG", "nameAr": "مصر", "country": "egypt", "currency": "EGP", "tlds": [".eg", ".com.eg"], "placeWords": ["مصر", "القاهرة", "الجيزة", "الإسكندرية", "egypt", "cairo"], "queryWords": "أونلاين مصر سعر جنيه" },
+        { "code": "SA", "nameAr": "السعودية", "country": "saudi arabia", "currency": "SAR", "tlds": [".sa", ".com.sa"], "placeWords": ["السعودية", "الرياض", "جدة", "الدمام", "saudi", "riyadh", "jeddah"], "queryWords": "متجر السعودية سعر ريال" }
+      ],
+      "synonyms": {
+        "niqab": ["نقاب", "نقاب سعودي", "نقاب طبقات"],
+        "khimar": ["خمار", "خمار فرنساوي", "طقم خمار"],
+        "veil": ["طرحة", "طرحة ستان", "طرح محجبات"]
+      },
+      "accounts": { "whatsappPhoneNumberIds": [], "pageIds": [], "instagramAccountIds": [] },
+      "costs": {
+        "cogsPctOfSubtotal": null,
+        "shippingCostPerOrderEgp": null,
+        "packagingPerOrderEgp": null,
+        "paymentFeePct": null,
+        "codFeePerOrderEgp": null,
+        "returnCostPerReturnEgp": null
+      }
+    },
+    {
+      "slug": "fixture-isolation",
+      "label": "FIXTURE ONLY — fake brand for the isolation test",
+      "real": false,
+      "projectSlug": null,
+      "catalogFixture": "fixtures/fixture-isolation.catalog.json",
+      "members": ["fixture-member@example.test"],
+      "serviceAccess": false,
+      "paused": false,
+      "markets": [
+        { "code": "EG", "nameAr": "مصر", "country": "egypt", "currency": "EGP", "tlds": [".eg"], "placeWords": ["مصر"], "queryWords": "أونلاين مصر سعر جنيه" }
+      ],
+      "synonyms": { "scarf": ["كوفية"] },
+      "accounts": { "whatsappPhoneNumberIds": ["000000000000001"], "pageIds": ["000000000000002"], "instagramAccountIds": [] },
+      "costs": {
+        "cogsPctOfSubtotal": 40,
+        "shippingCostPerOrderEgp": 50,
+        "packagingPerOrderEgp": 10,
+        "paymentFeePct": 2,
+        "codFeePerOrderEgp": 5,
+        "returnCostPerReturnEgp": 60
+      }
+    }
+  ]
+}
