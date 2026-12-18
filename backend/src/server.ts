@@ -6,7 +6,7 @@ import { hasServiceToken, hasValidSession, isSameOriginRequest } from './auth/se
 import { config } from './config/env.js';
 import { migrateWithRetry } from './db/migrate.js';
 import { ensureFirstProject } from './repo/firstProject.js';
-import { refillQueue, resetContentOnce } from './repo/contentReset.js';
+import { CONTENT_REMOVED_MARKER, CONTENT_RESET_MARKER, refillQueue, resetContentOnce } from './repo/contentReset.js';
 import { closePool, isDatabaseUp, query } from './db/pool.js';
 import { serveMedia } from './media/staticMedia.js';
 import { renderMissingAssets, whenRendersFinish } from './repo/media.js';
@@ -95,9 +95,10 @@ async function start(): Promise<void> {
   await ensureFirstProject();
   // Owner, 2026-12-12: everything prepared so far is deleted once (posts, reels, stories and their media
   // files) and the week is made again by the current code right after start. Real data only.
-  const reset = config.demoMode || !config.contentEngine
+  // Owner, 2026-12-18: posts and videos are off, and every post made so far is deleted once more (same rules).
+  const reset = config.demoMode
     ? undefined
-    : await resetContentOnce().catch((err) => {
+    : await resetContentOnce(undefined, config.contentEngine ? CONTENT_RESET_MARKER : CONTENT_REMOVED_MARKER).catch((err) => {
         console.error('[content] the one-time reset failed, it runs again on the next start:', err);
         return undefined;
       });
@@ -123,7 +124,7 @@ async function start(): Promise<void> {
       .then((r) => r.length >= 0 && console.log('[content] posts and videos are off (CONTENT_ENGINE is not on)'))
       .catch((err) => console.error('[content] could not stop the posting run:', err));
   }
-  if (reset?.ran) {
+  if (reset?.ran && config.contentEngine) {
     void refillQueue().catch((err) => console.error('[content] refill after the reset failed:', err));
   }
   if (!config.serviceToken) console.warn('[auth] SERVICE_TOKEN is not set: n8n cannot call this backend.');

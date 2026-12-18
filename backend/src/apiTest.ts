@@ -1119,6 +1119,14 @@ test('one-time content reset: every post and its media files go, everything else
   assert.deepEqual(await resetContentOnce(), { ran: false, posts: 0, notifications: 0, files: [] });
   assert.equal(await count('SELECT COUNT(*) AS n FROM content_posts'), 1);
 
+  // Owner, 2026-12-18 (posts off): a second marker deletes every post once more, then never again.
+  const { CONTENT_REMOVED_MARKER } = await import('./repo/contentReset.js');
+  assert.equal((await resetContentOnce(undefined, CONTENT_REMOVED_MARKER)).posts, 1);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM content_posts'), 0);
+  await insertPost('scheduled', null, '2026-12-17T08:00:00Z');
+  assert.equal((await resetContentOnce(undefined, CONTENT_REMOVED_MARKER)).ran, false);
+  assert.equal(await count('SELECT COUNT(*) AS n FROM content_posts'), 1);
+
   // The week fills again with the current code: today to today + 7, then the queue is full.
   // One project with one image a day keeps the test quick.
   const others = await query(`UPDATE projects SET status = 'paused' WHERE status = 'active' AND id <> $1 RETURNING id`, [project.id]);

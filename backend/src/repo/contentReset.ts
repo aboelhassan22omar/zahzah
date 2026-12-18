@@ -21,6 +21,8 @@ import { query, withTransaction } from '../db/pool.js';
 import { generateNextDay } from './contentEngine.js';
 
 export const CONTENT_RESET_MARKER = 'content_reset_2026_12_12';
+/** Owner, 2026-12-18: posts and videos are off, and every post made so far is deleted once more, the same way. */
+export const CONTENT_REMOVED_MARKER = 'content_reset_2026_12_18';
 
 /** A file the renderer made: <slug>-<13-digit ms>-<6 hex>, then -poster / -photo / -reel..., or the extension. */
 const GENERATED = /^([a-z0-9_-]+-\d{13}-[0-9a-f]{6})(?=[-.])/i;
@@ -40,12 +42,12 @@ export interface ContentResetResult {
   files: string[];
 }
 
-export async function resetContentOnce(mediaDir = config.mediaOutputDir): Promise<ContentResetResult> {
+export async function resetContentOnce(mediaDir = config.mediaOutputDir, marker = CONTENT_RESET_MARKER): Promise<ContentResetResult> {
   const deleted = await withTransaction(async (tx) => {
     // Claimed first: a second process waits on this row and then finds it taken.
     const claimed = await tx.query(
       `INSERT INTO data_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING RETURNING id`,
-      [CONTENT_RESET_MARKER]
+      [marker]
     );
     if (!claimed.rows.length) return undefined;
     const posts = await tx.query(`DELETE FROM content_posts RETURNING asset_url`);
@@ -70,7 +72,7 @@ export async function resetContentOnce(mediaDir = config.mediaOutputDir): Promis
     }
   }
   console.log(
-    `[content] one-time reset ${CONTENT_RESET_MARKER}: ${deleted.assets.length} posts, ${deleted.notifications} content notifications and ${files.length} media files deleted`
+    `[content] one-time reset ${marker}: ${deleted.assets.length} posts, ${deleted.notifications} content notifications and ${files.length} media files deleted`
   );
   return { ran: true, posts: deleted.assets.length, notifications: deleted.notifications, files };
 }
